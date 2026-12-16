@@ -1,0 +1,87 @@
+! Konfiguracja ISP2 (show running-config)
+! Rola: symulowany dostawca internetu (loopback 10.1.1.1), bez OSPF i bez tras do sieci wewnętrznych
+! Hasła i klucze zamaskowane (<hasło>, <klucz>).
+! Pominięto komentarze "!" i bannery licencyjne Cisco (banner exec, banner incoming).
+!
+version 15.6
+service timestamps debug datetime msec
+service timestamps log datetime msec
+no service password-encryption
+hostname ISP2
+boot-start-marker
+boot-end-marker
+enable secret 5 <hasło>
+aaa new-model
+aaa authentication login default local
+aaa authorization exec default local
+aaa session-id common
+ethernet lmi ce
+no process cpu autoprofile hog
+mmi polling-interval 60
+no mmi auto-configure
+no mmi pvc
+mmi snmp-timeout 180
+no ip icmp rate-limit unreachable
+no ip domain lookup
+ip domain name lab.internal
+ip cef
+no ipv6 cef
+multilink bundle-name authenticated
+username netadmin privilege 15 secret 5 <hasło>
+redundancy
+no cdp log mismatch duplex
+no cdp run
+ip tcp synwait-time 5
+interface Loopback0
+ ip address 10.1.1.1 255.255.255.255
+interface GigabitEthernet0/0
+ ip address 10.0.0.6 255.255.255.254
+ duplex auto
+ speed auto
+ media-type rj45
+interface GigabitEthernet0/1
+ ip address 10.0.0.4 255.255.255.254
+ duplex auto
+ speed auto
+ media-type rj45
+interface GigabitEthernet0/2
+ no ip address
+ shutdown
+ duplex auto
+ speed auto
+ media-type rj45
+interface GigabitEthernet0/3
+ no ip address
+ shutdown
+ duplex auto
+ speed auto
+ media-type rj45
+ip forward-protocol nd
+no ip http server
+no ip http secure-server
+ip ssh version 2
+access-list 99 permit 10.10.50.12
+control-plane
+banner login ^C
+UWAGA: system tylko dla uprawnionych uzytkownikow.
+Dostep i dzialania sa monitorowane i rejestrowane.
+Nieuprawniony dostep jest zabroniony i podlega odpowiedzialnosci prawnej.
+^C
+line con 0
+ exec-timeout 5 0
+ privilege level 15
+ logging synchronous
+line aux 0
+ exec-timeout 0 0
+ privilege level 15
+ logging synchronous
+line vty 0 4
+ access-class 99 in
+ exec-timeout 5 0
+ transport input ssh
+line vty 5 15
+ access-class 99 in
+ exec-timeout 5 0
+ transport input ssh
+no scheduler allocate
+end

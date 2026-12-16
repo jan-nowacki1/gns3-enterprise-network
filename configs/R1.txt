@@ -1,0 +1,273 @@
+! Konfiguracja R1 (show running-config)
+! Rola: router oddziału A (HSRP Active dla A): WAN do DS1 i DS2, podinterfejsy do AS4 i AS5, OSPF, ACL, QoS
+! Hasła i klucze zamaskowane (<hasło>, <klucz>).
+! Pominięto komentarze "!" i bannery licencyjne Cisco (banner exec, banner incoming).
+!
+version 15.6
+service timestamps debug datetime msec
+service timestamps log datetime msec localtime show-timezone
+no service password-encryption
+service sequence-numbers
+hostname R1
+boot-start-marker
+boot-end-marker
+logging buffered 16384 informational
+logging console errors
+logging monitor warnings
+enable secret 5 <hasło>
+aaa new-model
+aaa authentication login default local
+aaa authorization exec default local
+aaa session-id common
+ethernet lmi ce
+no process cpu autoprofile hog
+clock timezone CET 1 0
+clock summer-time CEST recurring last Sun Mar 2:00 last Sun Oct 3:00
+mmi polling-interval 60
+no mmi auto-configure
+no mmi pvc
+mmi snmp-timeout 180
+no ip icmp rate-limit unreachable
+no ip domain lookup
+ip domain name lab.internal
+ip cef
+no ipv6 cef
+multilink bundle-name authenticated
+username netadmin privilege 15 secret 5 <hasło>
+redundancy
+no cdp log mismatch duplex
+track 1 interface GigabitEthernet0/0 line-protocol
+track 2 interface GigabitEthernet0/3 line-protocol
+ip tcp synwait-time 5
+class-map match-all VOICE-WAN
+ match dscp ef
+policy-map WAN-CHILD
+ class VOICE-WAN
+  priority 512
+ class class-default
+  fair-queue
+policy-map WAN-SHAPE
+ class class-default
+  shape average 2000000
+   service-policy WAN-CHILD
+interface Loopback0
+ ip address 10.6.6.6 255.255.255.255
+ ip ospf 1 area 0
+interface GigabitEthernet0/0
+ description WAN do DS1 Gi2/0
+ ip address 10.0.0.33 255.255.255.254
+ ip ospf message-digest-key 1 md5 <klucz>
+ ip ospf network point-to-point
+ ip ospf 1 area 0
+ duplex auto
+ speed auto
+ media-type rj45
+ service-policy output WAN-SHAPE
+interface GigabitEthernet0/1
+ description trunk glowny do AS4 Gi0/0
+ no ip address
+ duplex auto
+ speed auto
+ media-type rj45
+interface GigabitEthernet0/1.10
+ encapsulation dot1Q 10
+ ip address 10.10.12.124 255.255.255.128
+ ip access-group pracownicy in
+ ip helper-address 10.10.50.10
+ standby version 2
+ standby 10 ip 10.10.12.126
+ standby 10 priority 120
+ standby 10 preempt delay minimum 60
+ standby 10 authentication md5 key-string <klucz>
+ standby 10 track 1 decrement 6
+ standby 10 track 2 decrement 6
+ ip ospf 1 area 0
+interface GigabitEthernet0/1.30
+ encapsulation dot1Q 30
+ ip address 10.10.32.124 255.255.255.128
+ ip access-group glos in
+ ip helper-address 10.10.50.10
+ standby version 2
+ standby 30 ip 10.10.32.126
+ standby 30 priority 120
+ standby 30 preempt delay minimum 60
+ standby 30 authentication md5 key-string <klucz>
+ standby 30 track 1 decrement 6
+ standby 30 track 2 decrement 6
+ ip ospf 1 area 0
+interface GigabitEthernet0/1.99
+ encapsulation dot1Q 99
+ ip address 10.10.99.28 255.255.255.240
+ ip access-group zarzadzanie in
+ standby version 2
+ standby 99 ip 10.10.99.30
+ standby 99 priority 120
+ standby 99 preempt delay minimum 60
+ standby 99 authentication md5 key-string <klucz>
+ standby 99 track 1 decrement 6
+ standby 99 track 2 decrement 6
+ ip ospf 1 area 0
+interface GigabitEthernet0/2
+ description trunk krzyzowy do AS5 Gi0/1
+ no ip address
+ duplex auto
+ speed auto
+ media-type rj45
+interface GigabitEthernet0/2.10
+ encapsulation dot1Q 10
+ ip address 10.10.12.188 255.255.255.192
+ ip access-group pracownicy in
+ ip helper-address 10.10.50.10
+ standby version 2
+ standby 10 ip 10.10.12.190
+ standby 10 priority 110
+ standby 10 preempt delay minimum 60
+ standby 10 authentication md5 key-string <klucz>
+ standby 10 track 1 decrement 6
+ standby 10 track 2 decrement 6
+ ip ospf 1 area 0
+ ip ospf cost 50
+interface GigabitEthernet0/2.30
+ encapsulation dot1Q 30
+ ip address 10.10.32.188 255.255.255.192
+ ip access-group glos in
+ ip helper-address 10.10.50.10
+ standby version 2
+ standby 30 ip 10.10.32.190
+ standby 30 priority 110
+ standby 30 preempt delay minimum 60
+ standby 30 authentication md5 key-string <klucz>
+ standby 30 track 1 decrement 6
+ standby 30 track 2 decrement 6
+ ip ospf 1 area 0
+ ip ospf cost 50
+interface GigabitEthernet0/2.99
+ encapsulation dot1Q 99
+ ip address 10.10.99.44 255.255.255.240
+ ip access-group zarzadzanie in
+ standby version 2
+ standby 99 ip 10.10.99.46
+ standby 99 priority 110
+ standby 99 preempt delay minimum 60
+ standby 99 authentication md5 key-string <klucz>
+ standby 99 track 1 decrement 6
+ standby 99 track 2 decrement 6
+ ip ospf 1 area 0
+ ip ospf cost 50
+interface GigabitEthernet0/3
+ description WAN do DS2 Gi2/1
+ ip address 10.0.0.37 255.255.255.254
+ ip ospf message-digest-key 1 md5 <klucz>
+ ip ospf network point-to-point
+ ip ospf 1 area 0
+ duplex auto
+ speed auto
+ media-type rj45
+ service-policy output WAN-SHAPE
+router ospf 1
+ router-id 10.6.6.6
+ auto-cost reference-bandwidth 10000
+ area 0 authentication message-digest
+ passive-interface default
+ no passive-interface GigabitEthernet0/0
+ no passive-interface GigabitEthernet0/3
+ip forward-protocol nd
+no ip http server
+no ip http secure-server
+ip tftp source-interface Loopback0
+ip ssh version 2
+ip access-list standard SNMP-MGMT
+ permit 10.10.50.12
+ip access-list extended glos
+ remark 1: dhcp i hsrp
+ permit udp any eq bootpc host 255.255.255.255 eq bootps
+ permit udp any eq bootpc host 10.10.50.10 eq bootps
+ permit udp any host 224.0.0.102 eq 1985
+ remark 2: wyjatki - serwer .10
+ permit udp any host 10.10.50.10 eq domain
+ permit tcp any host 10.10.50.10 eq domain
+ permit icmp any host 10.10.50.10 echo
+ remark 3: glos hq 10.10.30.0/23
+ permit udp any 10.10.30.0 0.0.1.255 range 16384 32767
+ permit icmp any 10.10.30.0 0.0.1.255 echo
+ permit icmp any 10.10.30.0 0.0.1.255 echo-reply
+ remark 4: glos oddzial a 10.10.32.0/25
+ permit udp any 10.10.32.0 0.0.0.127 range 16384 32767
+ permit icmp any 10.10.32.0 0.0.0.127 echo
+ permit icmp any 10.10.32.0 0.0.0.127 echo-reply
+ remark 5: glos oddzial b 10.10.32.128/26
+ permit udp any 10.10.32.128 0.0.0.63 range 16384 32767
+ permit icmp any 10.10.32.128 0.0.0.63 echo
+ permit icmp any 10.10.32.128 0.0.0.63 echo-reply
+ deny   ip any any
+ip access-list extended pracownicy
+ remark 1: dhcp i hsrp
+ permit udp any eq bootpc host 255.255.255.255 eq bootps
+ permit udp any eq bootpc host 10.10.50.10 eq bootps
+ permit udp any host 224.0.0.102 eq 1985
+ remark 2: wyjatki
+ permit udp any host 10.10.50.10 eq domain
+ permit tcp any host 10.10.50.10 eq domain
+ permit icmp any host 10.10.50.10 echo
+ permit ip any host 10.1.1.1
+ remark 3: zakaz reszty 10/8
+ deny   ip any 10.0.0.0 0.255.255.255
+ip access-list extended zarzadzanie
+ remark hsrp
+ permit udp any host 224.0.0.102 eq 1985
+ remark syslog, ntp, tftp, trapy snmp, dns
+ permit udp 10.10.99.0 0.0.0.63 host 10.10.50.11 eq syslog
+ permit udp 10.10.99.0 0.0.0.63 host 10.10.50.11 eq ntp
+ permit udp 10.10.99.0 0.0.0.63 host 10.10.50.10 eq tftp
+ permit udp 10.10.99.0 0.0.0.63 host 10.10.50.10 range 50000 50100
+ permit udp 10.10.99.0 0.0.0.63 host 10.10.50.12 eq snmptrap
+ permit udp 10.10.99.0 0.0.0.63 host 10.10.50.10 eq domain
+ permit tcp 10.10.99.0 0.0.0.63 host 10.10.50.10 eq domain
+ remark odpowiedzi na ssh, snmp, ping
+ permit tcp 10.10.99.0 0.0.0.63 eq 22 any established
+ permit udp 10.10.99.0 0.0.0.63 eq snmp any
+ permit icmp 10.10.99.0 0.0.0.63 any echo-reply
+ remark ping do serwerow i miedzy adresami zarzadzania
+ permit icmp 10.10.99.0 0.0.0.63 10.10.50.0 0.0.0.31 echo
+ permit icmp 10.10.99.0 0.0.0.63 10.10.99.0 0.0.0.63 echo
+ deny   ip any any
+logging source-interface Loopback0
+logging host 10.10.50.11
+snmp-server group MONITOR-GRP v3 priv read MONITOR access SNMP-MGMT
+snmp-server view MONITOR mib-2 included
+snmp-server view MONITOR cisco included
+snmp-server trap-source Loopback0
+snmp-server chassis-id
+snmp-server enable traps snmp linkdown linkup
+snmp-server enable traps config
+snmp-server host 10.10.50.12 version 3 priv netmon
+access-list 99 permit 10.10.50.12
+control-plane
+banner login ^C
+UWAGA: system tylko dla uprawnionych uzytkownikow.
+Dostep i dzialania sa monitorowane i rejestrowane.
+Nieuprawniony dostep jest zabroniony i podlega odpowiedzialnosci prawnej.
+^C
+line con 0
+ exec-timeout 5 0
+ privilege level 15
+ logging synchronous
+line aux 0
+ exec-timeout 5 0
+ privilege level 15
+ logging synchronous
+line vty 0 4
+ access-class 99 in
+ exec-timeout 5 0
+ transport input ssh
+line vty 5 15
+ access-class 99 in
+ exec-timeout 5 0
+ transport input ssh
+no scheduler allocate
+ntp authentication-key 1 md5 <klucz> 7
+ntp authenticate
+ntp trusted-key 1
+ntp source Loopback0
+ntp server 10.10.50.11 key 1
+end

@@ -1,0 +1,148 @@
+! Konfiguracja R-HQ1 (show running-config)
+! Rola: router brzegowy centrali: łącza do ISP1 i ISP2, PAT, trasy domyślne i floating static, OSPF do DS1 i DS2
+! Hasła i klucze zamaskowane (<hasło>, <klucz>).
+! Pominięto komentarze "!" i bannery licencyjne Cisco (banner exec, banner incoming).
+!
+version 15.6
+service timestamps debug datetime msec
+service timestamps log datetime msec localtime show-timezone
+no service password-encryption
+service sequence-numbers
+hostname R-HQ1
+boot-start-marker
+boot-end-marker
+logging buffered 16384 informational
+logging console errors
+logging monitor warnings
+enable secret 5 <hasło>
+aaa new-model
+aaa authentication login default local
+aaa authorization exec default local
+aaa session-id common
+ethernet lmi ce
+no process cpu autoprofile hog
+clock timezone CET 1 0
+clock summer-time CEST recurring last Sun Mar 2:00 last Sun Oct 3:00
+mmi polling-interval 60
+no mmi auto-configure
+no mmi pvc
+mmi snmp-timeout 180
+no ip icmp rate-limit unreachable
+no ip domain lookup
+ip domain name lab.internal
+ip cef
+no ipv6 cef
+multilink bundle-name authenticated
+username netadmin privilege 15 secret 5 <hasło>
+redundancy
+no cdp log mismatch duplex
+ip tcp synwait-time 5
+interface Loopback0
+ ip address 10.2.2.2 255.255.255.255
+ ip ospf 1 area 0
+interface GigabitEthernet0/0
+ description do DS1 Gi0/1
+ ip address 10.0.0.16 255.255.255.254
+ ip nat inside
+ ip virtual-reassembly in
+ ip ospf message-digest-key 1 md5 <klucz>
+ ip ospf network point-to-point
+ ip ospf 1 area 0
+ duplex auto
+ speed auto
+ media-type rj45
+interface GigabitEthernet0/1
+ description internet do ISP1 Gi0/0
+ ip address 10.0.0.1 255.255.255.254
+ ip nat outside
+ ip virtual-reassembly in
+ duplex auto
+ speed auto
+ media-type rj45
+ no cdp enable
+interface GigabitEthernet0/2
+ description internet do ISP2 Gi0/1
+ ip address 10.0.0.5 255.255.255.254
+ ip nat outside
+ ip virtual-reassembly in
+ duplex auto
+ speed auto
+ media-type rj45
+ no cdp enable
+interface GigabitEthernet0/3
+ description do DS2 Gi0/0
+ ip address 10.0.0.18 255.255.255.254
+ ip nat inside
+ ip virtual-reassembly in
+ ip ospf message-digest-key 1 md5 <klucz>
+ ip ospf network point-to-point
+ ip ospf 1 area 0
+ duplex auto
+ speed auto
+ media-type rj45
+router ospf 1
+ router-id 10.2.2.2
+ auto-cost reference-bandwidth 10000
+ area 0 authentication message-digest
+ passive-interface default
+ no passive-interface GigabitEthernet0/0
+ no passive-interface GigabitEthernet0/3
+ default-information originate
+ip forward-protocol nd
+no ip http server
+no ip http secure-server
+ip tftp source-interface Loopback0
+ip nat inside source route-map NAT-G0/1 interface GigabitEthernet0/1 overload
+ip nat inside source route-map NAT-G0/2 interface GigabitEthernet0/2 overload
+ip route 0.0.0.0 0.0.0.0 10.0.0.0
+ip route 0.0.0.0 0.0.0.0 10.0.0.4 5
+ip ssh version 2
+ip access-list standard SNMP-MGMT
+ permit 10.10.50.12
+logging source-interface Loopback0
+logging host 10.10.50.11
+route-map NAT-G0/2 permit 10
+ match ip address 1
+ match interface GigabitEthernet0/2
+route-map NAT-G0/1 permit 10
+ match ip address 1
+ match interface GigabitEthernet0/1
+snmp-server group MONITOR-GRP v3 priv read MONITOR access SNMP-MGMT
+snmp-server view MONITOR mib-2 included
+snmp-server view MONITOR cisco included
+snmp-server trap-source Loopback0
+snmp-server chassis-id
+snmp-server enable traps snmp linkdown linkup
+snmp-server enable traps config
+snmp-server host 10.10.50.12 version 3 priv netmon
+access-list 1 permit 10.10.0.0 0.0.255.255
+access-list 99 permit 10.10.50.12
+control-plane
+banner login ^C
+UWAGA: system tylko dla uprawnionych uzytkownikow.
+Dostep i dzialania sa monitorowane i rejestrowane.
+Nieuprawniony dostep jest zabroniony i podlega odpowiedzialnosci prawnej.
+^C
+line con 0
+ exec-timeout 5 0
+ privilege level 15
+ logging synchronous
+line aux 0
+ exec-timeout 5 0
+ privilege level 15
+ logging synchronous
+line vty 0 4
+ access-class 99 in
+ exec-timeout 5 0
+ transport input ssh
+line vty 5 15
+ access-class 99 in
+ exec-timeout 5 0
+ transport input ssh
+no scheduler allocate
+ntp authentication-key 1 md5 <klucz> 7
+ntp authenticate
+ntp trusted-key 1
+ntp source Loopback0
+ntp server 10.10.50.11 key 1
+end

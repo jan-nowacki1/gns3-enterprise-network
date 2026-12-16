@@ -1,0 +1,776 @@
+SIEĆ KORPORACYJNA W GNS3: REDUNDANCJA, ROUTING I ZABEZPIECZENIA
+Konfiguracja i decyzje projektowe. Wersja aktualna projektu. Haseł i kluczy nie przepisano (w configach: <hasło>, <klucz>).
+
+CZĘŚĆ A. PODSTAWY SIECI: sekcje 1–5
+CZĘŚĆ B. SERWERY I USŁUGI SIECIOWE: sekcje 6–11
+CZĘŚĆ C. DOSTĘP I ZABEZPIECZENIA: sekcje 12–19
+CZĘŚĆ D. MONITORING, QOS I PORZĄDKI: sekcje 20–27
+CZĘŚĆ E. WERYFIKACJA I PODSUMOWANIE: sekcje 28–33
+
+################################################################
+CZĘŚĆ A. PODSTAWY SIECI (adresacja, routing, redundancja bramy, STP, brzeg)
+################################################################
+
+================================================================
+1. ADRESACJA (VLSM, PER VLAN)
+================================================================
+
+Cel: Zapewnić adresację, w której każda funkcja i lokalizacja ma własną podsieć dopasowaną do liczby hostów, z rezerwą na wzrost i bez kolizji z adresami używanymi przez GNS3.
+
+Wybór: Blok 10.0.0.0/8 podzielony hierarchicznie według funkcji (300 osób, razem 660 hostów):
+  - łącza routowane /31: ISP–R-HQ 10.0.0.0–.7, R-HQ–DS 10.0.0.16–.23, DS–R1/R2 (WAN) 10.0.0.32–.39
+  - loopbacki /32 (router-id): ISP1 i ISP2 10.1.1.1 (wspólny cel „internetu”, poza OSPF), R-HQ1 10.2.2.2, R-HQ2 10.3.3.3, DS1 10.4.4.4, DS2 10.5.5.5, R1 10.6.6.6, R2 10.7.7.7
+  - użytkownicy 10.10.0.0/16: trzeci oktet zależy od funkcji VLAN-u, a każda lokalizacja ma własną podsieć (to samo ID VLAN-u, inna podsieć):
+    - VLAN 10 (Pracownicy): centrala 10.10.10.0/24, oddział A 10.10.12.0/25, oddział B 10.10.12.128/26
+    - VLAN 20 (Wrażliwe): 10.10.20.0/25, tylko centrala
+    - VLAN 30 (Głos): centrala 10.10.30.0/23 (bramy w 10.10.31.x), oddział A 10.10.32.0/25, oddział B 10.10.32.128/26
+    - VLAN 40 (Goście): 10.10.40.0/26, tylko centrala
+    - VLAN 50 (Serwery): 10.10.50.0/27, tylko centrala
+    - VLAN 99 (Zarządzanie): centrala 10.10.99.0/28, oddział A 10.10.99.16/28, oddział B 10.10.99.32/28
+  - bramy: ostatnie 3 użyteczne adresy podsieci (urządzenie 1 = ostatni − 2, urządzenie 2 = ostatni − 1, VIP HSRP = ostatni), np. VLAN 10 centrali .252/.253/.254
+
+Uzasadnienie:
+  - blok 10/8, bo GNS3 używa 192.168.122.0/24 (węzeł NAT) i 172.17.0.0/16 (docker0).
+  - VLSM: maska każdej podsieci jest dobrana do liczby hostów (hosty × 1,3 + 3 adresy bram, wypełnienie maks. ok. 90%), więc maski sięgają od /23 (głos centrali) do /32 (loopbacki) i nie marnują adresów. Maska /31 na łączach punkt-punkt (RFC 3021) zużywa 2 adresy na łącze zamiast 4.
+  - per VLAN subnetting: podsieć = domena L2, więc każdy VLAN w każdej lokalizacji ma własną podsieć, a jedno ID VLAN-u oznacza jedną funkcję w całej sieci. Ogranicza to domeny broadcastowe i pozwala pisać jedną ACL na funkcję.
+  - hierarchia według funkcji (blok linków, blok loopbacków, blok użytkowników): rolę adresu widać po prefiksie, a ACL piszą się na zakresach (10.0.0.0/8 dla całej sieci, 10.10.99.0/26 dla zarządzania).
+
+Alternatywy: Hierarchia według lokalizacji (osobny blok na centralę i każdy oddział) pozwoliłaby sumaryzować trasy, ale w projekcie nie ma bloków per lokalizacja i sumaryzacja nie jest używana (patrz OSPF). Zakresy 192.168.0.0/16 i 172.16.0.0/12: pominięte, bo zawierają adresy zajęte przez GNS3.
+
+Kompromisy: Brak bloków per lokalizacja: oddziałów nie da się zsumaryzować jednym prefiksem. Głos w centrali ma /23 (10.10.30.0/23), bo 200 telefonów × 1,3 + 3 przekracza pojemność /24. Adresy łączy do ISP z 10/8 to uproszczenie (w realnej sieci publiczne, np. 203.0.113.0/29).
+
+================================================================
+2. OSPF (AREA 0, MD5, ROUTER-ID Z LOOPBACK0)
+================================================================
+
+Cel: Wymieniać trasy między R-HQ1, R-HQ2, DS1, DS2, R1 i R2 szybko, bezpiecznie i tak, żeby sieć dało się rozbudować bez zmian w istniejących urządzeniach.
+
+Wybór: OSPFv2, proces 1, jeden obszar (area 0).
+  - router-id z Loopback0: R-HQ1 10.2.2.2, R-HQ2 10.3.3.3, DS1 10.4.4.4, DS2 10.5.5.5, R1 10.6.6.6, R2 10.7.7.7
+  - uwierzytelnianie md5: area 0 authentication message-digest i wspólny klucz (id 1) na łączach routowanych
+  - łącza routowane: ip ospf network point-to-point
+  - passive-interface default i no passive-interface tylko na łączach routowanych (SVI, podinterfejsy i loopbacki są ogłaszane jako pasywne)
+  - auto-cost reference-bandwidth 10000
+  - default-information originate (bez always) na R-HQ1 i R-HQ2
+  - w OSPF są tylko R-HQ1, R-HQ2, DS1, DS2, R1 i R2; ISP1 i ISP2 są poza OSPF
+  - koszt 50 na podinterfejsach krzyżowych R1/R2: sekcja 25
+
+Uzasadnienie:
+  - area 0: przy sześciu routerach i braku bloków do sumaryzacji podział na obszary niczego by nie dał (test usunięcia). Area 0 jest obszarem szkieletowym (backbone), do którego musi dołączać każdy kolejny obszar, więc sieć można rozbudować o następne obszary bez zmian w istniejących urządzeniach; taki jest standard OSPF.
+  - router-id z Loopback0: loopback jest zawsze aktywny, więc identyfikator nie zmienia się po awarii łącza ani po restarcie. Ten sam adres jest stałym źródłem NTP, syslogu, SNMP i TFTP, a w ACL rozpoznaje się go po prefiksie.
+  - md5: router spoza sieci nie nawiąże sąsiedztwa ani nie wstrzyknie tras bez klucza. Klucz jest tylko na łączach routowanych, bo na interfejsach pasywnych nie powstaje sąsiedztwo i klucz byłby bezużyteczny. passive-interface default wyklucza sąsiedztwa od strony użytkowników.
+  - point-to-point: brak wyboru DR/BDR, szybsze zestawienie sąsiedztwa i jeden adres multicast (224.0.0.5), którego potrzebuje ACL na portach WAN.
+  - reference-bandwidth 10000: przy domyślnych 100 Mb/s łącza 1 Gb/s i 10 Gb/s mają ten sam koszt 1; teraz 1 Gb/s = 10, a szybsze łącza mogą się różnić kosztem.
+  - default-information originate bez always: trasa domyślna jest ogłaszana tylko wtedy, gdy R-HQ ma działającą trasę do ISP, więc po utracie obu łączy do ISP znika z OSPF zamiast ściągać ruch w próżnię.
+  - ISP poza OSPF: dostawca nie zna sieci wewnętrznej (sekcja 5).
+
+Alternatywy: Multi-area OSPF: odrzucone (6 routerów, brak bloków do sumaryzacji), poza labem tylko dokumentacja. EIGRP i BGP: poza labem (tylko dokumentacja). Router-id z adresu interfejsu: odrzucone na rzecz Loopback0 (stabilność).
+
+Kompromisy: Brak sumaryzacji tras (brak bloków per lokalizacja). Jeden klucz md5 na wszystkich łączach, jawnym tekstem w show run (maskować w dokumentacji).
+
+================================================================
+3. HSRP: AKTYWNA BRAMA, PREEMPT, TRACK, PODZIAŁ VLAN-ÓW
+================================================================
+
+Cel: Zapewnić redundantną bramę dla każdego VLAN-u, z podziałem ruchu między dwa urządzenia w stanie normalnym i automatycznym przełączeniem po utracie uplinków.
+
+Wybór: HSRP v2 (standby version 2 przed standby X ip), grupa = ID VLAN-u, VIP na końcu zakresu.
+  - centrala: DS1 Active dla VLAN 10, 20, 50 (priorytet 110), DS2 Active dla VLAN 30, 40, 99 (priorytet 110); drugie urządzenie pary ma domyślne 100
+  - oddziały: R1 i R2, łącze główne (Gi0/1.x) priorytet 120, krzyżowe (Gi0/2.x) 110; R1 Active dla oddziału A (AS4), R2 dla oddziału B (AS5)
+  - preempt delay minimum 60 na obu urządzeniach pary
+  - track (line-protocol) na uplinkach: DS1/DS2 Gi0/0 i Gi0/1 (do R-HQ), R1/R2 Gi0/0 i Gi0/3 (do DS); standby X track N decrement 6 z oboma obiektami na każdej z 6 grup każdego z czterech urządzeń (na SVI w DS, na podinterfejsach Gi0/1.x i Gi0/2.x w R1/R2), a nie na portach WAN
+
+Uzasadnienie:
+  - podział VLAN-ów (load balancing): DS1 obsługuje VLAN 10, 20 i 50 (155 + 45 + 10 = 210 hostów), DS2 VLAN 30, 40 i 99 (200 telefonów + 40 gości + 6 przełączników = 246 hostów), więc w stanie normalnym pracują oba DS, a obciążenie jest zbliżone. W oddziałach R1 i R2 dzielą się oddziałami A i B.
+  - dobór VLAN-ów do DS według przeznaczenia: klienci danych (10, 20) i serwery (50) mają Active na tym samym DS, który jest też rootem STP tych VLAN-ów, więc główny ruch klient→serwer jest routowany na jednym urządzeniu i nie przechodzi przez Po1. Głos, goście i zarządzanie (30, 40, 99) mają Active na DS2; ich lżejsze przepływy do serwerów (DHCP, DNS, NTP, syslog) przechodzą przez Po1.
+  - preempt zsynchronizowany z OSPF: po powrocie urządzenia OSPF potrzebuje czasu na sąsiedztwa i trasy. Delay 60 s sprawia, że urządzenie przejmuje rolę Active dopiero z kompletną tablicą routingu, więc nie ma okresu, w którym jest bramą bez tras. Preempt na obu urządzeniach pary przywraca po naprawie projektowy rozkład ruchu.
+  - track na uplinkach: decrement 6 przy różnicy priorytetów 10 (110/100 na DS, 120/110 na R1/R2). Jedna utrata uplinku (−6) nie przełącza bramy (104 > 100), bo pojedynczą awarię pokrywa routing OSPF, a dwie utraty (−12) przełączają. Kryterium: różnica 10 mieści się między 6 a 12.
+  - grupa = ID VLAN-u i HSRP v2: numer grupy zgadza się z VLAN-em; v2 używa multicastu 224.0.0.102, który przepuszczają ACL.
+
+Alternatywy: VRRP i GLBP: poza labem (tylko dokumentacja). Brak preempt: odrzucony (ruch nie wracałby do projektowego rozkładu po naprawie).
+
+Kompromisy: Track na line-protocol nie widzi awarii samego R-HQ (w testach symulowana przez shutdown portów po stronie DS). Po przełączeniu bramy root STP zostaje na pierwotnym DS, więc ruch idzie przez Po1. Dwa komplety priorytetów (110/100 na DS, 120/110 na routerach); kryterium to różnica 10.
+
+================================================================
+4. STP: RAPID PVST+, OCHRONA PORTÓW, ROOT ZGRANY Z BRAMĄ
+================================================================
+
+Cel: Szybka zbieżność i ochrona domeny L2 przed pętlami i obcymi przełącznikami, z rootem w tym samym miejscu co aktywna brama.
+
+Wybór: spanning-tree mode rapid-pvst; globalnie spanning-tree portfast edge default i spanning-tree portfast edge bpduguard default; errdisable recovery cause bpduguard, interwał 60 s; bez BPDU Filter, Loop Guard i Root Guard. Priorytety: DS1 4096 dla VLAN 10, 20, 50 i 8192 dla 30, 40, 99; DS2 odwrotnie; AS bez zmian priorytetów (domyślne).
+
+Uzasadnienie:
+  - Rapid PVST+: zbieżność w sekundach zamiast 30–50 s w klasycznym STP; osobne drzewo na VLAN pozwala rozłożyć rooty między DS1 i DS2.
+  - root per VLAN = Active HSRP: root dla VLAN 10, 20, 50 to DS1, a dla 30, 40, 99 DS2, czyli ten sam DS, który jest bramą Active. Ruch hostów do bramy idzie najkrótszą ścieżką L2, bez dodatkowego przeskoku przez Po1. Priorytety 4096 i 8192 sprawiają, że po awarii roota drugi DS przejmuje rolę, a AS (priorytet domyślny) nigdy nie zostaje rootem.
+  - PortFast + BPDU Guard na portach brzegowych: host dostaje łącze od razu, bez opóźnień STP, a pojawienie się BPDU (obcy przełącznik, pętla przez mini-switch) wyłącza port (err-disable). errdisable recovery przywraca port po 60 s bez interwencji; jeśli przyczyna trwa, port wyłącza się ponownie.
+  - bez BPDU Filter: filtr ukrywa BPDU na porcie i bez ostrzeżenia wyłącza tam ochronę STP, więc pętla przez obcy przełącznik przeszłaby niezauważona, a BPDU Guard, który musi widzieć BPDU, przestałby działać.
+  - bez Root Guard (decyzja użytkownika): na portach brzegowych ochronę przed obcym przełącznikiem daje BPDU Guard (wyłącza port), a trunki łączą wyłącznie własne urządzenia, więc Root Guard niczego by nie dodał.
+  - bez Loop Guard: chroni przed jednokierunkową awarią łącza, a łącza w GNS3 są wirtualne i nie ulegają takiej awarii.
+
+Alternatywy: BPDU Filter, Root Guard i Loop Guard: rozważone i pominięte (patrz uzasadnienie).
+
+Kompromisy: Po przełączeniu bramy root STP zostaje na pierwotnym DS, więc ruch idzie przez Po1. W realnej sieci na łączach światłowodowych warto rozważyć Loop Guard lub UDLD.
+
+================================================================
+5. BRZEG: TRASY DOMYŚLNE, FLOATING STATIC, PAT
+================================================================
+
+Cel: Wyprowadzić ruch do internetu dwoma łączami do ISP (ISP1 główny, ISP2 zapasowy) tak, żeby ISP nie poznał sieci wewnętrznej.
+
+Wybór: Każdy z R-HQ1 i R-HQ2 ma łącze do obu ISP (ISP1 Gi0/0–R-HQ1 Gi0/1, ISP1 Gi0/1–R-HQ2 Gi0/2, ISP2 Gi0/1–R-HQ1 Gi0/2, ISP2 Gi0/0–R-HQ2 Gi0/1).
+  - trasy statyczne tylko po stronie R-HQ: R-HQ1 ip route 0.0.0.0 0.0.0.0 10.0.0.0 (ISP1) i 0.0.0.0 0.0.0.0 10.0.0.4 5 (ISP2, floating); R-HQ2 10.0.0.2 (ISP1) i 10.0.0.6 5 (ISP2, floating)
+  - default-information originate (bez always) w OSPF na obu R-HQ
+  - PAT na obu R-HQ (ten sam tekst): ip nat inside na Gi0/0 i Gi0/3 (do DS), ip nat outside na Gi0/1 i Gi0/2 (do ISP); ACL 1 permit 10.10.0.0 0.0.255.255; dwa route-mapy (NAT-G0/1, NAT-G0/2) z match ip address 1 i match interface <port>; ip nat inside source route-map ... interface ... overload dla każdego portu
+  - ISP1 i ISP2: loopback 10.1.1.1 (wspólny cel w internecie), bez OSPF i bez tras do sieci wewnętrznych
+
+Uzasadnienie:
+  - floating static rozciągnięty w jedną stronę: trasy domyślne istnieją tylko na R-HQ, a ISP nie mają żadnych tras do sieci wewnętrznych (tylko łącza /31 i loopback). Dostawca nie powinien znać prywatnej adresacji klienta; odpowiedź wraca na adres łącza /31, który ISP zna jako sieć bezpośrednio podłączoną.
+  - AD 5 zamiast 1 dla ISP2: trasa przez ISP2 trafia do tablicy dopiero po zniknięciu trasy przez ISP1 (utrata łącza), więc ISP2 jest łączem zapasowym i nie dzieli ruchu.
+  - PAT zamiast NAT 1:1: 660 hostów na jeden adres łącza; NAT 1:1 wymagałby puli adresów.
+  - route-map z match interface: źródło po PAT musi być adresem łącza, którym pakiet faktycznie wychodzi, bo ISP zna tylko własny /31. Route-map dla każdego portu wychodzącego zastępuje multihoming BGP i działa w IOSv, więc mesh do ISP zostaje.
+  - default-information originate bez always: patrz sekcja 2.
+
+Alternatywy: NAT 1:1: odrzucone (liczba hostów). BGP multihoming: poza labem (tylko dokumentacja), zastąpiony route-mapami. Trasy na ISP do sieci wewnętrznych: odrzucone (ISP nie ma znać tej sieci).
+
+Kompromisy: Adresy łączy do ISP z 10/8 to uproszczenie (w realnej sieci publiczne, np. 203.0.113.0/29). Brak łączy R-HQ1–R-HQ2 i R1–R2 (IOSv ma 4 porty, wszystkie zajęte). Cel testowy 10.1.1.1 znajduje się na obu ISP i reprezentuje cały internet.
+
+################################################################
+CZĘŚĆ B. SERWERY I USŁUGI SIECIOWE
+################################################################
+
+================================================================
+6. ADRESY I ROLE SERWERÓW (VLAN 50, 10.10.50.0/27)
+================================================================
+
+Cel: Ustalić stałe adresy usług, do których odwołują się configi i ACL.
+
+Wybór: .10 dnsmasq (DHCP, DNS, TFTP); .11 NTP i syslog; .12 serwer zarządzający (SSH, SNMP, później Netmiko/Ansible); .13–.27 zapas; .28/.29/.30 = DS1/DS2/VIP HSRP. Węzły: srw1 (AS3 Gi2/2) z adresami .10 i .11, srw2 (AS3 Gi2/3) z adresem .12.
+
+Uzasadnienie: Jedna rola = jeden stały adres, więc ACL wskazują host, a nie podsieć. Serwery od dołu zakresu, bramy od góry, role w blokach z lukami. Adresy wpisane na sztywno w urządzeniach (helper, syslog, NTP) nie mogą się zmieniać. Dwa węzły, bo AS3 ma dwa porty serwerowe.
+
+Alternatywy: Osobny host na każdą rolę: odrzucone (tylko dwa porty serwerowe).
+
+Kompromisy: Adresy .10 i .11 stoją na jednym hoście (dwa IP na eth0). 10 serwerów ze scenariusza reprezentują 2 węzły.
+
+================================================================
+7. WDROŻENIE SERWERÓW W GNS3
+================================================================
+
+Cel: Uruchomić srw1 i srw2 jako odtwarzalne, działające usługi.
+
+Wybór: Kontenery Docker z oficjalnego obrazu ubuntu. eth0 do AS3 (srw1 Gi2/2, srw2 Gi2/3), maska /27, trasa 10.0.0.0/8 via 10.10.50.30. eth1 do węzła NAT1 tylko na czas instalacji (/gns3/bin/udhcpc -i eth1 -q -n, DNS 192.168.122.1 i 1.1.1.1, apt-get). Węzeł NAT1 ma jeden port, więc dwa serwery wymagają węzła Ethernet switch między nimi a NAT1. srw1: dnsmasq, chrony, rsyslog, iproute2, iputils-ping, tcpdump. srw2: iproute2, iputils-ping, tcpdump, openssh-client, snmp, traceroute (na czas testów SSH dodatkowo sshpass). Stan zapisany w skryptach /root/srw1.sh i /root/srw2.sh, wklejanych po każdym otwarciu projektu.
+
+Uzasadnienie: Obraz bazowy nie ma ip, ping ani usług. GNS3 kasuje programy, adresy i procesy po zamknięciu projektu (brak odpowiednika wr), więc stan odtwarza skrypt, który pomija instalację, gdy programy są. Opcja -n w udhcpc kończy próbę po braku odpowiedzi; bez niej udhcpc ponawia w nieskończoność i skrypt nie dochodzi do komunikatu o braku internetu. srw2 ma tylko adres .12, bo tylko z niego przechodzi SSH na vty.
+
+Alternatywy: Trwałe katalogi szablonu (/etc, /usr, /var, /root, /srv): według użytkownika konfiguracja i tak się resetuje. Własny obraz Docker (docker commit): wymaga terminala na hoście GNS3, niewykonane. VPCS jako klient testowy: niedostępny (brak programu vpcs), test DHCP zrobiono kontenerem z udhcpc.
+
+Kompromisy: Odtwarzanie po każdym otwarciu projektu (kilka minut, wymaga internetu przez NAT). eth1 musi zostać podpięty.
+
+================================================================
+8. DHCP RELAY
+================================================================
+
+Cel: Dostarczać żądania DHCP klientów VLAN 10, 20, 30, 40 do serwera 10.10.50.10 przez routing.
+
+Wybór: ip helper-address 10.10.50.10 na SVI Vlan10/20/30/40 (DS1, DS2) i na podinterfejsach Gi0/1.10, Gi0/1.30, Gi0/2.10, Gi0/2.30 (R1, R2): 16 interfejsów, 8 zakresów. VLAN 50 i 99 bez helpera (adresy statyczne). Po przeglądzie configów helper usunięty z podinterfejsów .99.
+
+Uzasadnienie: Helper zamienia broadcast na unicast do serwera, który idzie zwykłym routingiem (OSPF) przez dowolną liczbę routerów. Obie strony pary HSRP mają helper, bo oba słyszą broadcast, a Active się zmienia. Relay wpisuje w giaddr adres własnego interfejsu (np. 10.10.12.124 dla R1 Gi0/1.10), nie VIP. Dnsmasq wybiera zakres po giaddr, więc DS1/DS2 i R1/R2 trafiają do jednej puli. Trasa powrotna: podsieci klientów w OSPF jako passive, serwer ma trasę przez bramę .30.
+
+Alternatywy: Opcja 80 niepotrzebna (to Rapid Commit, niezwiązana z zasięgiem). Pole hops liczy relaye, więc przy jednym relayu na pakiet limit nie dotyczy. Opcja 82 wyłączona na AS (patrz DHCP snooping).
+
+Kompromisy: Brak DHCP w VLAN 50 i 99 to higiena, nie ochrona (obcy sprzęt ustawi adres ręcznie). Ochronę dają ACL i SSH z access-class. DHCP jest centralny.
+
+================================================================
+9. DNSMASQ: DHCP I DNS (.10)
+================================================================
+
+Cel: Przydzielać adresy 8 podsieciom i rozwiązywać nazwy w domenie lab.internal.
+
+Wybór: listen-address=10.10.50.10, bind-interfaces, domain=lab.internal, local=/lab.internal/, no-resolv, host-record=internet.lab.internal,10.1.1.1, dhcp-authoritative, no-ping, log-dhcp, log-queries. Zakresy (brama = VIP HSRP):
+  - hq10: 10.10.10.10–.250, /24, 12 h, brama .254
+  - hq20: 10.10.20.10–.120, /25, 12 h, brama .126
+  - hq30: 10.10.30.10–10.10.31.250, /23, 12 h, brama 10.10.31.254
+  - hq40: 10.10.40.5–.58, /26, 1 h, brama .62
+  - a10: 10.10.12.10–.120, /25, 24 h, brama .126
+  - a30: 10.10.32.10–.120, /25, 24 h, brama .126
+  - b10: 10.10.12.138–.184, /26, 24 h, brama .190
+  - b30: 10.10.32.138–.184, /26, 24 h, brama .190
+
+Uzasadnienie: Zakres zaczyna się od .10 (niższe adresy zostają na stałe) i kończy przed bramami; wypełnienie do ok. 90% (oddział B: 47 adresów na 40 osób). Brama to VIP, więc awaria jednego routera nic nie zmienia. Dzierżawa 12 h w centrali i 24 h w oddziałach (klient odnawia po połowie czasu, więc przy awarii WAN oddział działa na starych adresach dłużej), 1 h dla gości. listen-address, bo ACL serwery przepuszcza odpowiedzi tylko z .10. no-ping, bo dnsmasq pinguje adres przed przydziałem, a ACL blokuje ten ping (3 s opóźnienia na lease). no-resolv, bo lab nie ma nadrzędnego DNS. W DNS nie ma nazw urządzeń, bo DNS odpowiada każdemu, także gościom, i ujawniłby adresy zarządzania.
+
+Alternatywy: Brak omawianych w rozmowie.
+
+Kompromisy: DHCP centralny (jeden serwer). Jeden rekord testowy w DNS.
+
+================================================================
+10. TFTP
+================================================================
+
+Cel: Umożliwić urządzeniom pobieranie plików z 10.10.50.10.
+
+Wybór: Bez relaya. ip tftp source-interface Loopback0 na R-HQ1/2, DS1/2, R1/R2 (na AS komenda przeszła, ale wskazuje nieistniejący interfejs, więc usunięta). Serwer: enable-tftp, tftp-root=/srv/tftp, tftp-port-range=50000,50100. ACL: UDP 69 i 50000–50100 do .10 w zarzadzanie i wan-oddzialy; odpowiedzi z 50000–50100 w serwery.
+
+Uzasadnienie: Urządzenie jest klientem i podaje adres serwera wprost, więc unicast dochodzi do .10 przez bramę i OSPF. Helper służy do broadcastów. Opcja 150 DHCP dotyczy prawdziwych telefonów Cisco, a telefony w labie to kontenery. Serwer odpowiada z nowego portu, więc stały zakres pozwala zawęzić ACL zamiast gt 1023. Loopback0 daje stałe źródło, jak przy NTP i syslogu.
+
+Alternatywy: Relay dla TFTP i opcja 150 odrzucone jako niepotrzebne. SCP w produkcji.
+
+Kompromisy: Dnsmasq obsługuje TFTP tylko do odczytu (copy running-config tftp: nie zadziała, backup przez SSH). Brak szyfrowania i uwierzytelnienia. Helper przekazuje domyślnie też broadcasty UDP 37, 49, 53, 69, 137, 138 (nikt ich nie wysyła).
+
+================================================================
+11. SVI 99 I TRASA DOMYŚLNA NA AS
+================================================================
+
+Cel: Nadać AS adres zarządzania, żeby działały SSH, NTP, syslog i SNMP.
+
+Wybór: interface Vlan99 + no shutdown, maska /28: AS1 10.10.99.1, AS2 .2, AS3 .3 (brama VIP 10.10.99.14); AS4 10.10.99.17 (brama .30); AS5 10.10.99.33 (brama .46). ip route 0.0.0.0 0.0.0.0 <VIP> zamiast ip default-gateway. Na AS3 ip routing i ip cef (wydruk miał no ip routing).
+
+Uzasadnienie: AS to przełączniki L2 bez własnego IP, a SSH go wymaga. ip default-gateway nie przechodzi na IOSvL2, bo ip routing jest włączone. Brama to VIP HSRP, nie adres routera: .29 należy do R2, więc po jego awarii trasa by nie działała, a przełączanie robi HSRP. Bez bramy AS odpowiada tylko w podsieci 99.
+
+Alternatywy: ip default-gateway: odrzucone (obraz). Trasa na adres routera i floating static: odrzucone (HSRP zapewnia redundancję). ACL zarzadzanie na Vlan99 AS: odrzucone (zablokowałaby SSH z .12).
+
+Kompromisy: Na realnym przełączniku L2 użyłoby się ip default-gateway, a trasa jest obejściem obrazu. Przy kilku SVI przełącznik zacząłby routować (tu tylko Vlan99, Vlan1 w shutdown).
+
+################################################################
+CZĘŚĆ C. DOSTĘP I ZABEZPIECZENIA
+################################################################
+
+================================================================
+12. SSH, KONTA LOKALNE, AAA LOKALNE
+================================================================
+
+Cel: Zdalny dostęp do urządzeń wyłącznie z serwera zarządzającego .12.
+
+Wybór: Konfiguracja wklejona na wszystkie 13 urządzeń (11 własnych oraz ISP1 i ISP2): ip domain name lab.internal; crypto key generate rsa modulus 2048; ip ssh version 2; username netadmin privilege 15 secret; enable secret; aaa new-model, aaa authentication login default local, aaa authorization exec default local; access-list 99 permit 10.10.50.12; line vty 0 15: transport input ssh, access-class 99 in, exec-timeout 5 0; line console 0: exec-timeout 5 0, logging synchronous; line aux 0 exec-timeout 5 0 na R-HQ1/2 i R1/R2; no ip http server, no ip http secure-server. Klient na srw2: ~/.ssh/config z KexAlgorithms +diffie-hellman-group14-sha1 i HostKeyAlgorithms +ssh-rsa.
+
+Uzasadnienie: SSH zamiast Telnetu (czerwona flaga). ACL vty = jedno źródło zarządzania. Domena lab.internal, bo .local koliduje z mDNS; klucz RSA powstaje z hostname.domena, więc te dwa najpierw. exec-timeout 0 0 znaczy „nigdy” (czerwona flaga). HTTP server wyłączony z tego samego powodu. Hasła i klucze (enable, konto netadmin, SNMP oraz klucze OSPF, HSRP i NTP) to 15 losowych znaków (cyfry i litery), bez ?, spacji i polskich znaków (NIST: min. 15 znaków), inne dla enable i konta. netadmin zamiast admin/cisco/root/mgmt (zgadywane najczęściej). privilege 15 daje od razu tryb uprzywilejowany (ułatwia Netmiko). Klient Ubuntu wymaga starszych algorytmów, bo stary IOS oferuje tylko stare metody wymiany kluczy.
+
+Alternatywy: ACL nazwana SSH-MGMT (zalecana, bo na R-HQ numer 1 zajmuje NAT), wdrożono numerowaną 99. AAA lokalne: rekomendowano pominąć do czasu serwera TACACS+/RADIUS (test usunięcia); użytkownik wdrożył je mimo to, brak uzasadnienia w rozmowie. Hasło typu 9: pominięte (IOSvL2 15.2 prawdopodobnie nie obsługuje), configi mają typ 5. login block-for: opcjonalne, niesprawdzone.
+
+Kompromisy: Jedno hasło na wszystkich urządzeniach (w produkcji centralne AAA, konta imienne, osobne konto automation). AAA lokalne nie daje accountingu. MD5 (typ 5).
+
+================================================================
+13. BANNER LOGOWANIA
+================================================================
+
+Cel: Ostrzeżenie prawne przed logowaniem.
+
+Wybór: banner login # z treścią: „UWAGA: system tylko dla uprawnionych uzytkownikow. Dostep i dzialania sa monitorowane i rejestrowane. Nieuprawniony dostep jest zabroniony i podlega odpowiedzialnosci prawnej.” Na wszystkich 13 urządzeniach (R-HQ1/2, DS1/2, AS1–AS5, R1/R2 oraz ISP1 i ISP2). Domyślne bannery exec i incoming obrazów IOSv/IOSvL2 zostają: no banner exec i no banner incoming nie utrzymują się po restarcie, bo obraz przywraca je mimo zapisania konfiguracji (obserwacja użytkownika).
+
+Uzasadnienie: Bez słowa „welcome” (słaba podstawa prawna). Bez nazwy firmy, modelu i adresów w bannerze logowania (informacja dla atakującego). Ogranicznik #, bo ^C przy wklejaniu nie działa. Bez polskich znaków i # w treści. Bannery exec i incoming to tekst licencyjny Cisco dołączany do obrazów laboratoryjnych (ograniczenie użycia do ewaluacji, demonstracji i nauki oraz zakaz użycia produkcyjnego). Nie są częścią projektu, więc przy dokumentowaniu konfiguracji można je zostawić albo pominąć w wydrukach.
+
+Alternatywy: Ogranicznik ^C: odrzucony (wklejanie). Usunięcie bannerów exec i incoming: nieskuteczne (wracają po restarcie).
+
+Kompromisy: Bannery exec i incoming zawierają nazwę produktu i odnośnik licencyjny, wbrew zasadzie bannera bez modelu; to ograniczenie obrazu. W produkcji wszystkie bannery miałyby jedną treść prawną.
+
+================================================================
+14. ACL NA BRAMACH VLAN-ÓW
+================================================================
+
+Cel: Wymusić politykę „kto dokąd” między VLAN-ami 10 (Pracownicy), 20 (Wrażliwe), 30 (Głos), 40 (Goście), 50 (Serwery), 99 (Zarządzanie).
+
+Wybór: Rozszerzone ACL nazwane, tylko ip access-group ... in, ten sam tekst na obu urządzeniach pary. DS1/DS2: Vlan10 pracownicy, Vlan20 wrazliwe, Vlan30 glos, Vlan40 goscie, Vlan50 serwery, Vlan99 zarzadzanie. R1/R2: Gi0/1.10 i Gi0/2.10 pracownicy, Gi0/1.30 i Gi0/2.30 glos, Gi0/1.99 i Gi0/2.99 zarzadzanie. Źródło any.
+  - Blok wspólny (10, 20, 30, 40): UDP → 224.0.0.102:1985; UDP 68 → 255.255.255.255:67; UDP 68 → 10.10.50.10:67; UDP/TCP → .10:53; ICMP echo → .10 (nie w 40).
+  - 10 i 40: permit ip any host 10.1.1.1 (lab-internet) przed deny ip any 10.0.0.0 0.255.255.255. 20: tylko blok wspólny i ten zakaz (bez internetu).
+  - 30: RTP UDP 16384–32767 oraz ICMP echo i echo-reply do 10.10.30.0/23, 10.10.32.0/25, 10.10.32.128/26; deny ip any any.
+  - 50: tylko odpowiedzi, źródła host. .10: UDP 67 → 10.10.0.0/16 (porty 67 i 68), UDP 53 → 10/8, TCP 53 established, UDP 50000–50100 → 10/8. .11: UDP 123. .12: TCP 22, UDP 161, ICMP echo → 10/8. Echo-reply z .10, .11, .12; HSRP; deny ip any any.
+  - 99: źródło 10.10.99.0/26: UDP 514 i 123 → .11; UDP 69 i 50000–50100 → .10; UDP 162 → .12; DNS → .10; odpowiedzi (TCP z 22 established, UDP z 161, ICMP echo-reply); ping → 10.10.50.0/27 i 10.10.99.0/26; HSRP; deny ip any any.
+
+Uzasadnienie: in przy źródle wystarcza (ruch sprawdza pierwszy interfejs); out powielałaby to i nie filtruje ruchu własnego urządzenia. ACL nie śledzi połączeń, więc odpowiedzi wpisane jawnie po porcie źródłowym. ACL na SVI filtruje też HSRP i broadcast DHCP przed relayem, stąd cel 255.255.255.255 (cel any otwierałby UDP 68→67 do całego 10/8). Jeden deny 10/8 zastępuje zakazy per VLAN (test usunięcia). Źródło any daje ten sam tekst w centrali i oddziałach. Głos: trzy wpisy, bo /24 na 10.10.32.0 objęłaby nieużywaną .192/26. W 99 /26 pokrywa trzy używane /28, a 10.10.99.48/28 to rezerwa. W 50 źródła per host, żeby .13–.27 nic nie wysyłały. Ochrona VLAN 20 leży w zakazach 10/8 innych ACL (nikt nie inicjuje ruchu do 20).
+
+Alternatywy: ACL out (serwery-out permit any any): odrzucone. Źródło = podsieć VLAN-u: odrzucone (trzy wersje ACL, ryzyko błędu wildcardu; anty-spoofing na L2). Końcowe permit ip any any: odrzucone w labie (internetem jest tylko 10.1.1.1, linia przepuszczałaby też 172.16/12 i 192.168/16). Blokada pinga do 10.1.1.1 dla gości: odrzucone (ping to jedyny test internetu w labie). permit ip any any w VLAN 99: odrzucone (obchodziłoby zakazy, a AS jest celem ataku). ACL na Vlan99 AS: odrzucone. Internet dla 20: rozważany, decyzja użytkownika: bez internetu.
+
+Kompromisy: Ochrona 20 zależy od deny 10/8 w ACL pozostałych VLAN-ów (nowy VLAN bez niego otwiera drogę do 20). Wrażliwe bez internetu wymaga uzasadnienia w dokumentacji. Ping do własnej bramy (np. 10.10.10.254) jest blokowany (skutek zakazu 10/8). Anty-spoofing na L2 (snooping + IP Source Guard) niesprawdzony na IOSvL2. W produkcji goście dostaliby tylko TCP 80 i 443. log na końcowych deny niewdrożony.
+
+================================================================
+15. ACL NA PORTACH WAN DS (wan-oddzialy)
+================================================================
+
+Cel: Filtrować ruch wchodzący do centrali łączami od R1 i R2.
+
+Wybór: Ta sama ACL na DS1 i DS2, ip access-group wan-oddzialy in na Gi2/0 i Gi2/1. Reguły:
+  - OSPF (protokół 89): multicast 224.0.0.5 z adresów łączy 10.0.0.32/29 oraz unicast między adresami łączy
+  - ICMP echo (ping) między adresami łączy 10.0.0.32/29
+  - DHCP do 10.10.50.10: UDP 67→67 (relay) i 68→67 (odnowienie dzierżawy)
+  - DNS (UDP i TCP 53) do .10; ICMP echo do .10, .11 i .12
+  - UDP 514 i 123 → .11; UDP 162 → .12; UDP 69 i 50000–50100 → .10
+  - odpowiedzi: TCP z 22 (established) i UDP z 161 → .12; ICMP echo-reply; ping → 10.10.99.0/26
+  - internet tylko VLAN 10 oddziałów (10.10.12.0/25 i 10.10.12.128/26 → 10.1.1.1)
+  - głos: RTP i ICMP echo do trzech podsieci głosu
+  - deny ip any any
+
+Uzasadnienie: Filtrowanie po celu i porcie, bo adres źródłowy zależy od urządzenia i interfejsu wyjściowego (loopback, łącze, AS). Ruch hostów oddziałów filtrują już podinterfejsy R1/R2, więc tu dochodzi ruch urządzeń. OSPF na 224.0.0.5, bo łącza są point-to-point (224.0.0.6 tylko przy DR/BDR); bez tej linii sąsiedztwo spada. Część pakietów OSPF idzie unicastem między adresami łączy (licznik tej linii rośnie); sąsiedztwo DS2–R1 zrywało się w stanie EXSTART („Too many retransmissions”), po dodaniu tej linii działa (potwierdzone przez użytkownika). Ping do sąsiada, bo ACL filtruje też ruch kierowany do samego DS. Odnowienie DHCP idzie unicastem z portu 68 bez relaya. Brak HSRP (grupy oddziałów rozmawiają przez AS4/AS5) i broadcastu DHCP (nie opuszcza VLAN-u). Głos A↔B też przechodzi przez DS.
+
+Alternatywy: Źródło po podsieci: odrzucone (j.w.). Pierwsza wersja (OSPF tylko na 224.0.0.5, bez odnowienia DHCP i pinga między adresami łączy) rozszerzona po analizie; unicast OSPF dopisany po zerwaniach sąsiedztwa.
+
+Kompromisy: Spoofing źródła na WAN to ryzyko pozostałe. SSH do R1, R2, AS4 i AS5 tylko z .12. Traceroute z centrali do oddziału pokaże * na R1/R2 (ICMP time exceeded i unreachable blokowane). Ruch centrala→oddział filtrują ACL na SVI, nie ta lista.
+
+================================================================
+16. PORT SECURITY
+================================================================
+
+Cel: Ograniczyć liczbę i tożsamość urządzeń na portach dostępowych AS.
+
+Wybór: Tylko porty hostów AS1–AS5 (nie DS, routery, trunki, parking 998): switchport mode access, switchport port-security, violation shutdown. Globalnie errdisable recovery cause psecure-violation (interwał 60 s).
+  - AS1, AS4, AS5 (Gi0/2–3, Gi1/0–3, Gi2/0–3), AS2 (Gi0/2–3, Gi1/0–3) i AS3 (Gi0/2–3, Gi1/0–3, Gi2/0–1, VLAN 20): maximum 2 + mac-address sticky.
+  - AS2 goście (Gi2/0–3, VLAN 40): maximum 1 (domyślne), bez sticky.
+  - AS3 serwery (Gi2/2–3, VLAN 50): maximum 1 (domyślne) i statyczny MAC serwera: Gi2/2 (srw1) 0242.6b6f.cf00, Gi2/3 (srw2) 0242.2ef7.7600. Adresy wpisane przy wyłączonym porcie (shutdown, potem no shutdown), żeby port zapomniał dynamicznie nauczony adres.
+
+Uzasadnienie: Port z voice VLAN widzi PC i telefon, więc maximum 2 (przy 1 pierwszy telefon wyłączyłby port). Goście to najmniej zaufane porty: maximum 1 bez sticky blokuje mini-switch i zalewanie tablicy MAC, a kolejny gość z innym laptopem wejdzie po zgaszeniu łącza (sticky zablokowałby go na pierwszym laptopie). Na portach serwerowych (jeden stały host) statyczny MAC wiąże port z konkretnym węzłem. VLAN 99 nie ma portów access. Recovery 60 s jak przy BPDU Guard; bez niego port po naruszeniu zostaje wyłączony na stałe.
+
+Alternatywy: Statyczny MAC PC w VLAN 20: zastąpiony sticky (w labie nie ma PC w VLAN 20, więc nie ma adresu do wpisania). Port security pominięte dla gości: odrzucone. Statyczny MAC telefonu z vlan voice: pominięty (niepewna składnia na IOSvL2).
+
+Kompromisy: Sticky wymaga wr po nauce i uczy się dopiero przy ruchu hosta. Statyczny MAC serwera wiąże port z konkretnym węzłem: po usunięciu i ponownym dodaniu węzła adres może się zmienić i trzeba go podmienić na AS3. Dla fizycznych telefonów Cisco zalecane maximum 3 (niesprawdzone).
+
+================================================================
+17. DHCP SNOOPING
+================================================================
+
+Cel: Zablokować fałszywe serwery DHCP na portach hostów.
+
+Wybór: Tylko AS1–AS5. ip dhcp snooping trust na Gi0/0–1 (uplinki). ip dhcp snooping limit rate 15 na portach hostów (AS3: Gi0/2–3, Gi1/0–3, Gi2/0–1). no ip dhcp snooping information option, errdisable recovery cause dhcp-rate-limit, ip dhcp snooping vlan: AS1/AS4/AS5 10,30; AS2 10,30,40; AS3 20,30. Globalne ip dhcp snooping na końcu, po trustach.
+
+Uzasadnienie: Trusted są porty w stronę serwera; odpowiedzi dnsmasq wracają przez relay (DS lub R1/R2), więc na AS wchodzą uplinkiem. Untrusted porty hostów odrzucają offer i ack. Limit 15 pakietów/s mieści start PC i telefonu, a pętla lub atak wyłączy port. Opcja 82 wyłączona, więc ip dhcp relay information trust-all na DS/R niepotrzebne. VLAN 50 poza listą (statyczne adresy), więc porty serwerowe bez konfiguracji snoopingu.
+
+Alternatywy: Opcja 82 + trust-all na DS1, DS2, R1, R2: odrzucone. Snooping na DS i routerach: odrzucony (DS nie ma portów access, AS pilnuje hostów).
+
+Kompromisy: Trust jest binarny: wpięcie w uplink zamiast DS omija ochronę (ograniczają: fizyczna ochrona szafy, alarm syslog na link down, ewentualnie ACL portowy, niesprawdzone). Serwer nie zna portu klienta (brak opcji 82). Tabela powiązań znika po restarcie.
+
+================================================================
+18. DAI (DYNAMIC ARP INSPECTION)
+================================================================
+
+Cel: Odrzucać sfałszowane odpowiedzi ARP na portach hostów.
+
+Wybór: Na AS1–AS5: ip arp inspection trust na Gi0/0–1; ip arp inspection limit rate 15 burst interval 1 na portach hostów; globalnie errdisable recovery cause arp-inspection, ip arp inspection validate src-mac dst-mac ip, ip arp inspection vlan jak w snoopingu (bez 50 i 99).
+
+Uzasadnienie: DAI porównuje ARP z tabelą snoopingu. 15 pps i okno 1 s to wartości domyślne, a burst 1 s reaguje najszybciej; trusted bez limitu, bo idzie tamtędy ARP wszystkich klientów. Trzy opcje validate w jednej linii (każda kolejna komenda nadpisuje poprzednią), bo łapią różne deformacje: src-mac (MAC nadawcy ramki zgodny z MAC nadawcy w ARP), dst-mac (to samo dla odbiorcy w odpowiedziach), ip (odrzuca 0.0.0.0, 255.255.255.255 i multicast w treści ARP). Recovery cykliczne, interwał wspólny (60 s). vlan na końcu i dopiero po leasach DHCP. VLAN 50 i 99 poza listą, bo mają statyczne adresy bez wpisu w tabeli.
+
+Alternatywy: Podzbiór opcji validate: odrzucony.
+
+Kompromisy: DAI nie sprawdza portów trusted (ta sama luka co snooping). Host ze statycznym adresem w VLAN 10/20/30/40 nie przejdzie. Działanie potwierdzone na IOSvL2 testem T11 (sekcja 30).
+
+================================================================
+19. HSRP: UWIERZYTELNIANIE MD5
+================================================================
+
+Cel: Uniemożliwić przejęcie roli Active przez obcego hosta (uzupełnienie sekcji 3).
+
+Wybór: standby X authentication md5 key-string <klucz> na każdej grupie z standby X ip: DS1/DS2 Vlan10, 20, 30, 40, 50, 99; R1/R2 Gi0/1.x i Gi0/2.x dla x = 10, 30, 99. Jeden klucz na wszystkich grupach i urządzeniach.
+
+Uzasadnienie: HSRP domyślnie nie ma uwierzytelniania, a hello (UDP 1985) musi przechodzić przez ACL, więc ACL tego nie zatrzyma. Host w VLAN 10 mógłby wysłać hello z priorytetem 255 i preempt, zostać Active i przejąć ruch (man-in-the-middle). Hello z błędnym kluczem jest ignorowane. Parę wkleja się naraz, bo przy różnych kluczach grupa rozdziela się na dwa Active.
+
+Alternatywy: ACL: nie zatrzyma (hello musi przejść). OSPF już chroniony (md5, passive-interface default), STP przez BPDU Guard, ARP przez DAI.
+
+Kompromisy: Jeden klucz na wszystkich grupach. Klucze (także OSPF) są jawnym tekstem w show run, więc maskować w dokumentacji.
+
+################################################################
+CZĘŚĆ D. MONITORING, QOS I PORZĄDKI
+################################################################
+
+================================================================
+20. NTP
+================================================================
+
+Cel: Wspólny, uwierzytelniony czas na 11 własnych urządzeniach.
+
+Wybór: Na wszystkich 11: ntp authenticate, ntp authentication-key 1 md5 <klucz>, ntp trusted-key 1, ntp server 10.10.50.11 key 1, clock timezone CET 1 0, clock summer-time CEST recurring last Sun Mar 2:00 last Sun Oct 3:00. Dodatkowo ntp source Loopback0 na R-HQ1/2, DS1/2, R1/R2. Serwer: chrony na srw1 (bindaddress 10.10.50.11, allow 10.0.0.0/8, local stratum 10, ten sam klucz MD5 w pliku kluczy).
+
+Uzasadnienie: ntp authenticate włącza sprawdzanie podpisu; potrzebne są trzy elementy razem (authenticate, trusted-key, key 1 przy serwerze). Bez uwierzytelnienia ktoś przejmujący ruch do .11 rozjechałby czas i logi. Loopback0 daje stałe źródło, a odpowiedź wraca na adres z 10/8, który przepuszcza ACL serwery. Na AS źródłem jest Vlan99 (brak Loopback0, ntp source Loopback0 odrzucone). local stratum 10, bo lab nie ma internetu. Strefa czasowa dla logów.
+
+Alternatywy: prefer (jedno źródło), ntp peer (peer to równorzędni partnerzy), ntp update-calendar (emulowany IOSv raczej nie ma zegara sprzętowego, niepewne), ntp source-interface (składnia NX-OS): odrzucone.
+
+Kompromisy: Jedno źródło czasu. MD5 jest słabe, ale jedyne dostępne. Klucz musi być taki sam w configach i na serwerze. Pierwsza synchronizacja trwa kilka minut. ISP pominięte. Przełączniki IOSvL2 w GNS3 (sprawdzone na DS1 i AS1) pozostają unsynchronized mimo odpowiedzi serwera (reach 377), a routery IOSv synchronizują się (R1 i R-HQ1, stratum 11). Przyczyną jest prawdopodobnie dryf zegara emulowanego przełącznika, nie konfiguracja (test T06, sekcja 30).
+
+================================================================
+21. SYSLOG
+================================================================
+
+Cel: Centralnie zbierać logi z 11 własnych urządzeń.
+
+Wybór: Na wszystkich: service timestamps log datetime msec localtime show-timezone, service sequence-numbers, logging buffered 16384 informational, logging console errors, logging monitor warnings, logging trap informational, logging host 10.10.50.11. Na R-HQ1/2, DS1/2, R1/R2 logging source-interface Loopback0 (z AS usunięte). Serwer: rsyslog na srw1 (UDP 514 na 10.10.50.11, plik /var/log/network.log).
+
+Uzasadnienie: logging host to cel, logging trap to próg ważności (syslog, nie SNMP trap). Konsola domyślnie na poziomie debugging obciąża emulowany procesor, a fałszywy CDP duplex mismatch (poziom 4) zalewałby ją co ok. 15 s. Bufor trzyma logi, gdy serwera nie ma. Numery sekwencyjne pokażą zgubione wiadomości UDP. Loopback0 daje stałe źródło.
+
+Alternatywy: terminal monitor (komenda sesji) i globalne logging synchronous (już na liniach): usunięte.
+
+Kompromisy: Fałszywy CDP duplex mismatch trafia też na serwer. Filtr logging discriminator (DUPLEX_MISMATCH) jest opcjonalny (zdefiniowany na DS1/DS2). Syslog po UDP nie gwarantuje dostarczenia. log na deny w ACL niewdrożony.
+
+================================================================
+22. SNMP V3
+================================================================
+
+Cel: Bezpieczny odczyt danych z urządzeń przez serwer .12.
+
+Wybór: ip access-list standard SNMP-MGMT (permit host 10.10.50.12); snmp-server view MONITOR 1.3.6.1.2.1 included i 1.3.6.1.4.1.9 included; snmp-server group MONITOR-GRP v3 priv read MONITOR access SNMP-MGMT; snmp-server user netmon MONITOR-GRP v3 auth sha <hasło> priv aes 128 <hasło>. Trapy: snmp-server host 10.10.50.12 version 3 priv netmon, traps snmp linkdown linkup, traps config (tylko routery). snmp-server trap-source Loopback0 na urządzeniach L3. Poller na srw2: ~/.snmp/snmp.conf.
+
+Uzasadnienie: v2c wysyła community jawnym tekstem (jak Telnet), a v3 authPriv daje uwierzytelnienie (SHA), szyfrowanie (AES) i uprawnienia per użytkownik. Łańcuch: użytkownik → grupa → view; view to lista widocznych gałęzi MIB, grupa nadaje tylko read, więc zmiana przez SNMP jest niemożliwa. ACL w grupie działa na agencie SNMP, nie na interfejsie, więc jest osobna od ACL na SVI i od ACL vty.
+
+Alternatywy: v2c: odrzucone. Poziomy noauth i auth: odrzucone na rzecz priv.
+
+Kompromisy: SHA-1 i AES-128 to prawdopodobnie maksimum tego IOS (niepewne). snmp-server user nie widać w show run. Trapy v3 wymagają engineID po stronie odbiornika, którego nie ma (odbiornik trapów poza zakresem, konfiguracja trapów zostaje). traps config nie przeszło na DS i AS.
+
+================================================================
+23. QOS: ZNAKOWANIE DSCP NA AS
+================================================================
+
+Cel: Oznaczać głos jako EF na granicy zaufania.
+
+Wybór: ip access-list extended QOS-VOICE (permit udp any any range 16384 32767), class-map match-all VOICE, policy-map MARK-IN (VOICE → set dscp ef, class-default → set dscp default), policy-map MARK-IN-DEFAULT (wszystko → default), service-policy input. MARK-IN: porty z telefonem (AS1/AS4/AS5 Gi0/2–3, Gi1/0–3, Gi2/0–3; AS2 Gi0/2–3, Gi1/0–3; AS3 Gi0/2–3, Gi1/0–3, Gi2/0–1). MARK-IN-DEFAULT: goście AS2 Gi2/0–3 i serwery AS3 Gi2/2–3. Uplinki i parking bez policy.
+
+Uzasadnienie: DSCP leży w nagłówku IP i przechodzi przez routery i łącza /31, a CoS (802.1p) znika na pierwszej bramie. Znakuje się na porcie dostępowym i nie ufa się hostom, bo PC oznaczone jako EF zająłby kolejkę głosu. Telefony w labie to kontenery, więc nie można liczyć na ich znaczniki. Dwie wartości: EF (46) i default (0); CS3, AF41, CS1 pominięte (brak SIP/SCCP i wideo). Policy na portach gości i serwerów zamknęła lukę z pierwszej wersji (EF przechodziłby bez zmian).
+
+Alternatywy: CoS: odrzucone. mls qos trust: funkcja sprzętowych Catalystów, prawdopodobnie nie istnieje na IOSvL2, więc użyto MQC. W produkcji trust device cisco-phone.
+
+Kompromisy: Klasyfikacja po zakresie portów UDP da się oszukać (ogranicza ją limit kolejki priorytetowej na WAN). Znacznik nic nie robi bez kolejkowania i tylko przy przeciążeniu.
+
+================================================================
+24. QOS: MQC NA WAN
+================================================================
+
+Cel: Dać głosowi (EF) kolejkę priorytetową na łączach WAN.
+
+Wybór: class-map match-all VOICE-WAN (match dscp ef); policy-map WAN-CHILD (VOICE-WAN → priority 512, class-default → fair-queue); policy-map WAN-SHAPE (class-default, shape average 2000000, service-policy WAN-CHILD). service-policy output WAN-SHAPE na R1/R2 Gi0/0 i Gi0/3 oraz DS1/DS2 Gi2/0 i Gi2/1.
+
+Uzasadnienie: Łącza mają 1 Gb/s i się nie zapełniają, więc rodzic tworzy wąskie gardło (2 Mb/s, wartość laboratoryjna), a dziecko porządkuje to, co się w nim kolejkuje. class-default w rodzicu bierze wszystko, ale nie rozróżnia pakietów, więc bez dziecka EF stałby w jednej kolejce FIFO z plikami. priority 512 ma limit, bo bez niego głos zagłodziłby resztę; to ok. 5–6 rozmów G.711 (ok. 87 kb/s na rozmowę z narzutem Ethernet). Wartości bezwzględne, a nie procenty, więc temat bandwidth na łączach WAN nie wraca.
+
+Alternatywy: priority bezpośrednio w rodzicu: odrzucone (port 1 Gb/s nie przeciąża się). Procenty: odrzucone (wróciłby temat bandwidth). Klasa match dscp cs6 z bandwidth 64 dla OSPF: tylko gdy sąsiedztwo zacznie się zrywać. R-HQ i ISP pominięte.
+
+Kompromisy: Efekt widać tylko pod obciążeniem (potrzebny generator ruchu). QoS tylko na łączach DS–R1/R2.
+
+================================================================
+25. OSPF: KOSZT NA PODINTERFEJSACH KRZYŻOWYCH
+================================================================
+
+Cel: Ścieżka centrala→oddział przez router aktywny w HSRP (uzupełnienie sekcji 2 i 3).
+
+Wybór: ip ospf cost 50 na R1 i R2: Gi0/2.10, Gi0/2.30, Gi0/2.99 (podinterfejsy krzyżowe). Bez kosztu 20 na łączach zapasowych; pozostałe interfejsy mają koszt domyślny 10.
+
+Uzasadnienie: Przy reference-bandwidth 10000 łącze 1 Gb/s ma koszt 10. Metryka to suma kosztów interfejsów wyjściowych plus koszt podsieci docelowej, więc bez 50 DS dzieliłby ruch do oddziału na dwa routery (część przez router standby i obwód krzyżowy, odpowiedź wracałaby inną drogą). Z 50 DS1 idzie do A przez R1 (10+10) zamiast przez R2 (10+50), do B odwrotnie. Koszt 50 to metryka podsieci passive, więc drugi koniec nie musi pasować. Koszt 20 na łączach zapasowych wyłączałby użyteczny ECMP R1/R2→DS (podwójna przepustowość, dzielenie po hashu).
+
+Alternatywy: Pełne ECMP bez zmian: też poprawne, ale trzeba je opisać (ruch przez router standby i obwód krzyżowy). Koszt 20 na łączach zapasowych: odrzucony.
+
+Kompromisy: W kierunku centrala→oddział każdy DS używa jednego łącza zamiast dwóch. W zamian trasa jest przewidywalna, a test awarii R1–DS1 czytelny.
+
+================================================================
+26. OPISY PORTÓW (description)
+================================================================
+
+Cel: Spójne opisy łączy po obu końcach.
+
+Wybór: 44 porty na R-HQ1/2, DS1/2, AS1–AS5, R1/R2 oraz Port-channel1 na DS, np. „do DS1 Gi0/1”, „internet do ISP1 Gi0/0”, „trunk do AS1 Gi0/0”, „WAN do R1 Gi0/0”, „trunk glowny do R1 Gi0/1”. Porty hostów i ISP pominięte, tekst bez polskich znaków.
+
+Uzasadnienie: Porządkowanie, nie funkcja: opisy nie wpływają na ruch. Wcześniej opisy miały tylko trunki AS3, więc było niespójnie.
+
+Alternatywy: Brak omawianych w rozmowie.
+
+Kompromisy: Brak omawianych w rozmowie.
+
+================================================================
+27. PRZEGLĄD CONFIGÓW I KOREKTY
+================================================================
+
+Cel: Usunąć rozbieżności między wydrukami show run a projektem.
+
+Wybór:
+  - R1: adresy Gi0/1.x (oddział A) i Gi0/2.x (oddział B) były zamienione, brakowało standby X ip
+  - Vlan99 no shutdown na AS1–AS5
+  - AS3 ip routing i ip cef
+  - WAN-SHAPE także na Gi2/1 DS1/DS2
+  - wan-oddzialy: dodane odnowienie DHCP (UDP 68→67), ping między adresami łączy i unicast OSPF
+  - z wrazliwe usunięto permit ip any host 10.1.1.1
+  - helper na .99 i default-information originate usunięte z R1/R2 (zostaje na R-HQ), resztki ip ospf na R1 Gi0/1
+  - z AS usunięto trzy komendy Loopback0 i pusty interface Loopback0
+  - no cdp enable na portach R-HQ1/2 do ISP
+  - exec-timeout 5 0 na line aux 0 routerów R-HQ1/2 i R1/R2
+  - no ip domain-lookup na DS i AS
+  - nazwa VLAN-u 30 na AS3
+
+Uzasadnienie: Zamienione adresy R1 kierowały ruch do złej domeny L2, a bez VIP-ów HSRP nie działał (R2 jedyną bramą). Vlan99 w shutdown i no ip routing na AS3 wyłączały zarządzanie. Brak WAN-SHAPE na Gi2/1 zostawiał część ruchu bez kształtowania. Brakujące linie ACL blokowały odnowienie DHCP i ping między /31; bez linii z unicastem OSPF sąsiedztwo DS2–R1 zrywało się. default-information originate ma być tylko na R-HQ. CDP wyłączony tylko na portach do ISP.
+
+Alternatywy: Brak.
+
+Kompromisy: Wdrożenie potwierdzone przez użytkownika.
+
+################################################################
+CZĘŚĆ E. WERYFIKACJA I PODSUMOWANIE
+################################################################
+
+================================================================
+28. SCHEMAT TOPOLOGII
+================================================================
+
+Cel: Pokazać urządzenia, łącza i role w jednym rysunku, do którego odwołują się pozostałe sekcje.
+
+Wybór: Rysunek jest w wersji PDF; wersja tekstowa zawiera poniższe zestawienie. Adresy łączy /31 i loopbacki: sekcja 29.
+  - Internet: ISP1 (główny) i ISP2 (zapasowy), loopback 10.1.1.1 na obu, poza OSPF.
+  - Brzeg: R-HQ1 i R-HQ2, każdy połączony z oboma ISP (mesh) i z oboma DS; PAT, trasy domyślne i floating static.
+  - Rdzeń L3: DS1 i DS2 połączone przez Po1 (LACP, Gi0/2 do Gi0/3 i Gi0/3 do Gi0/2, trunk); bramy HSRP centrali. DS nie ma sąsiedztwa OSPF z drugim DS, a zapasowa droga DS1–DS2 w L3 prowadzi przez R-HQ.
+  - Dostęp centrali: AS1–AS3, każdy trunkiem do obu DS (na DS1 i DS2 Gi1/0 do AS1, Gi1/1 do AS2, Gi1/2 do AS3; po stronie AS Gi0/0 do DS1 i Gi0/1 do DS2). srw1 na AS3 Gi2/2, srw2 na AS3 Gi2/3.
+  - Oddziały: R1 (oddział A) i R2 (oddział B) połączone WAN z DS1 i DS2. AS4 i AS5 są podpięte trunkami do obu routerów: R1 Gi0/1 – AS4 Gi0/0 (główne A), R1 Gi0/2 – AS5 Gi0/1 (krzyżowe), R2 Gi0/1 – AS5 Gi0/0 (główne B), R2 Gi0/2 – AS4 Gi0/1 (krzyżowe). Założenie: obwody L2 od operatora, więc router nie przenosi L2 i nie ma pętli STP.
+  - Brak łączy R-HQ1–R-HQ2 i R1–R2 (IOSv ma 4 porty, wszystkie zajęte). WAN kończy się na DS, a nie na R-HQ: dwa bloki, WAN DS–R1/R2 i internet R-HQ–ISP.
+
+Uzasadnienie: Jeden rysunek zastępuje opisy łączy w każdej sekcji, a kolory ról pokazują funkcję urządzenia (internet, brzeg, rdzeń, dostęp, oddział) bez czytania configu.
+
+================================================================
+29. TABELA ADRESACJI
+================================================================
+
+Cel: Zebrać w tabelach wszystkie adresy i podsieci projektu (uzupełnienie sekcji 1 i 6).
+
+Wybór: Sześć tabel: VLAN-y i podsieci, bramy HSRP, łącza /31, loopbacki, serwery z zarządzaniem AS oraz zakresy DHCP.
+  - VLAN-y i podsieci (VLAN | Centrala | Oddział A (AS4) | Oddział B (AS5))
+    - 10 Pracownicy | 10.10.10.0/24 | 10.10.12.0/25 | 10.10.12.128/26
+    - 20 Wrażliwe | 10.10.20.0/25 | – | –
+    - 30 Głos | 10.10.30.0/23 | 10.10.32.0/25 | 10.10.32.128/26
+    - 40 Goście | 10.10.40.0/26 | – | –
+    - 50 Serwery | 10.10.50.0/27 | – | –
+    - 99 Zarządzanie | 10.10.99.0/28 | 10.10.99.16/28 | 10.10.99.32/28
+  - Bramy HSRP (urządzenie 1 / urządzenie 2 / VIP; centrala DS1/DS2, oddziały R1/R2) (VLAN | Centrala | Oddział A | Oddział B)
+    - 10 | 10.10.10.252/.253/.254 | 10.10.12.124/.125/.126 | 10.10.12.188/.189/.190
+    - 20 | 10.10.20.124/.125/.126 | – | –
+    - 30 | 10.10.31.252/.253/.254 | 10.10.32.124/.125/.126 | 10.10.32.188/.189/.190
+    - 40 | 10.10.40.60/.61/.62 | – | –
+    - 50 | 10.10.50.28/.29/.30 | – | –
+    - 99 | 10.10.99.12/.13/.14 | 10.10.99.28/.29/.30 | 10.10.99.44/.45/.46
+  - Łącza routowane /31 (pierwszy adres ma urządzenie wymienione jako pierwsze) (Łącze | Adresy)
+    - ISP1 Gi0/0 – R-HQ1 Gi0/1 | 10.0.0.0 / .1
+    - ISP1 Gi0/1 – R-HQ2 Gi0/2 | 10.0.0.2 / .3
+    - ISP2 Gi0/1 – R-HQ1 Gi0/2 | 10.0.0.4 / .5
+    - ISP2 Gi0/0 – R-HQ2 Gi0/1 | 10.0.0.6 / .7
+    - R-HQ1 Gi0/0 – DS1 Gi0/1 | 10.0.0.16 / .17
+    - R-HQ1 Gi0/3 – DS2 Gi0/0 | 10.0.0.18 / .19
+    - R-HQ2 Gi0/3 – DS1 Gi0/0 | 10.0.0.20 / .21
+    - R-HQ2 Gi0/0 – DS2 Gi0/1 | 10.0.0.22 / .23
+    - DS1 Gi2/0 – R1 Gi0/0 | 10.0.0.32 / .33
+    - DS1 Gi2/1 – R2 Gi0/3 | 10.0.0.34 / .35
+    - DS2 Gi2/1 – R1 Gi0/3 | 10.0.0.36 / .37
+    - DS2 Gi2/0 – R2 Gi0/0 | 10.0.0.38 / .39
+  - Loopbacki /32 (router-id i stałe źródło NTP, syslogu, SNMP, TFTP) (Urządzenie | Adres)
+    - ISP1 i ISP2 | 10.1.1.1 (wspólny cel „internetu”, poza OSPF)
+    - R-HQ1 | 10.2.2.2
+    - R-HQ2 | 10.3.3.3
+    - DS1 | 10.4.4.4
+    - DS2 | 10.5.5.5
+    - R1 | 10.6.6.6
+    - R2 | 10.7.7.7
+    - AS1–AS5 | brak loopbacka (źródłem jest Vlan99)
+  - Serwery i zarządzanie AS (Vlan99, trasa domyślna na VIP) (Host | Adres | Rola lub brama)
+    - srw1 | 10.10.50.10 | dnsmasq: DHCP, DNS, TFTP
+    - srw1 | 10.10.50.11 | chrony (NTP), rsyslog (syslog)
+    - srw2 | 10.10.50.12 | serwer zarządzający: SSH, SNMP
+    - AS1 | 10.10.99.1 | brama 10.10.99.14
+    - AS2 | 10.10.99.2 | brama 10.10.99.14
+    - AS3 | 10.10.99.3 | brama 10.10.99.14
+    - AS4 | 10.10.99.17 | brama 10.10.99.30
+    - AS5 | 10.10.99.33 | brama 10.10.99.46
+  - Zakresy DHCP (dnsmasq na 10.10.50.10, brama = VIP HSRP) (Zakres | Pula | Maska | Dzierżawa | Brama)
+    - hq10 | 10.10.10.10–.250 | /24 | 12 h | 10.10.10.254
+    - hq20 | 10.10.20.10–.120 | /25 | 12 h | 10.10.20.126
+    - hq30 | 10.10.30.10–10.10.31.250 | /23 | 12 h | 10.10.31.254
+    - hq40 | 10.10.40.5–.58 | /26 | 1 h | 10.10.40.62
+    - a10 | 10.10.12.10–.120 | /25 | 24 h | 10.10.12.126
+    - a30 | 10.10.32.10–.120 | /25 | 24 h | 10.10.32.126
+    - b10 | 10.10.12.138–.184 | /26 | 24 h | 10.10.12.190
+    - b30 | 10.10.32.138–.184 | /26 | 24 h | 10.10.32.190
+
+Uzasadnienie: Zasady doboru masek, hierarchia i kolizje z adresami GNS3: sekcja 1. Role serwerów: sekcja 6. Podsieć 10.10.99.48/28 to rezerwa, a ACL zarzadzanie używa 10.10.99.0/26 (trzy używane /28 plus rezerwa).
+
+================================================================
+30. PLAN TESTÓW I WYNIKI
+================================================================
+
+Cel: Potwierdzić komendami show, że każda funkcja z sekcji 1–25 działa tak, jak założył projekt.
+
+Wybór: Trzynaście testów (T01–T13), każdy opisany kartą: cel, urządzenie, komenda, oczekiwany wynik, zrzuty i wniosek. Zrzuty to oryginalne obrazy z konsoli z widocznym promptem, komendą i wynikiem, przycięte do okna konsoli; są w folderze screenshots/testy/ repozytorium, a nazwy plików zaczynają się od ID testu lub zakresu testów (np. T01-T03_DS2_1.png). Przed zrzutem na urządzeniu Cisco: terminal length 0.
+  - T01 OSPF: sąsiedztwa z uwierzytelnieniem md5
+    - Cel: Sąsiedztwa OSPF area 0 na łączach routowanych DS2 (sekcja 2).
+    - Urządzenie: DS2
+    - Komenda: show ip ospf neighbor
+    - Oczekiwany wynik: Cztery sąsiedztwa w stanie FULL: 10.6.6.6 (Gi2/1), 10.7.7.7 (Gi2/0), 10.3.3.3 (Gi0/1), 10.2.2.2 (Gi0/0).
+    - Zrzuty: T01-T03_DS2_1.png
+    - Wniosek: Router-id z Loopback0 i uwierzytelnianie md5 działają; DS2 widzi oba R-HQ i oba routery oddziałów. Brak sąsiada DS1 jest zgodny z projektem (Po1 to trunk L2).
+  - T02 HSRP i track
+    - Cel: Podział VLAN-ów między DS1 i DS2 oraz track na uplinkach (sekcja 3).
+    - Urządzenie: DS2 (DS1 na zrzucie B1 przed awarią)
+    - Komenda: show standby brief; show track
+    - Oczekiwany wynik: DS2: Active na Vlan30, 40, 99 (Pri 110), Standby na Vlan10, 20, 50 (Pri 100); Track 1 i 2 w stanie Up. DS1: Active na Vlan10, 20, 50 (Pri 110), Standby na Vlan30, 40, 99 (Pri 100).
+    - Zrzuty: T01-T03_DS2_1.png, B1-1-2_DS1_przed-awaria.png
+    - Wniosek: Oba DS pracują w stanie normalnym (210 i 246 hostów), a priorytety zgadzają się z projektem.
+  - T03 Po1 i STP
+    - Cel: Port-channel między DS i root STP zgrany z bramą Active (sekcje 3, 4).
+    - Urządzenie: DS2, DS1
+    - Komenda: show etherchannel summary; show spanning-tree root
+    - Oczekiwany wynik: Po1 w stanie SU z Gi0/2 i Gi0/3 w stanie P (LACP). DS2 jest rootem dla VLAN 30, 40, 99, a root dla VLAN 10, 20, 50 leży za Po1; na DS1 odwrotnie (root dla VLAN 10, 20, 50).
+    - Zrzuty: T01-T03_DS2_1.png, T03-T04_DS2_2.png, B3-8_DS1_po90s.png
+    - Wniosek: LACP działa, a root każdego VLAN-u leży na tym DS, który jest w nim bramą Active, więc ruch do bramy nie przechodzi przez Po1.
+  - T04 Trasy i koszty OSPF
+    - Cel: Ścieżka centrala→oddział przez router Active w HSRP (sekcja 25).
+    - Urządzenie: DS1, DS2, R1
+    - Komenda: DS1 i DS2: show ip route 10.10.12.0; show ip route 10.10.12.128. R1: show ip ospf interface brief; show ip route 0.0.0.0
+    - Oczekiwany wynik: DS1: 10.10.12.0/25 przez 10.0.0.33 (R1) i 10.10.12.128/26 przez 10.0.0.35 (R2). DS2: 10.10.12.0/25 przez 10.0.0.37 (R1) i 10.10.12.128/26 przez 10.0.0.39 (R2). Na obu DS metryka 20 do obu podsieci. R1: koszt 50 na Gi0/2.10, Gi0/2.30, Gi0/2.99, koszt 10 na pozostałych interfejsach; trasa domyślna przez 10.0.0.36 i 10.0.0.32.
+    - Zrzuty: T03-T04_DS2_2.png, T04_DS1.png, T04-T06-T07-T13_R1_cz1.png, B4-1_DS1_przed.png
+    - Wniosek: Każdy DS idzie do oddziału przez jego router Active (R1 dla A, R2 dla B), a trasa przez router standby czeka na awarię (test B4).
+    - Korekta po teście: Pierwszy przebieg dał metrykę 30 do 10.10.12.128/26 zamiast 20; po korekcie kosztów OSPF obie metryki wynoszą 20.
+  - T05 PAT i dostęp do internetu
+    - Cel: PAT z route-map i trasy domyślne na brzegu (sekcja 5).
+    - Urządzenie: srw2, R-HQ1, R-HQ2, R1
+    - Komenda: srw2: ping -c 4 10.1.1.1. R-HQ1 i R-HQ2: show ip nat translations; show ip nat statistics. R1: ping 10.1.1.1 source GigabitEthernet0/1.10
+    - Oczekiwany wynik: Ping z srw2 działa. R-HQ1 tłumaczy 10.10.50.12 na 10.0.0.1 (adres łącza do ISP1); R-HQ2 ma 0 aktywnych tłumaczeń, bo ruch dzieli się po hashu. Ping z R1 ze źródła 10.10.12.124 działa (5/5).
+    - Zrzuty: T13-T05_R1_cz2.png, T05-T07_R-HQ1.png, T05_R-HQ2.png
+    - Wniosek: Źródło po PAT jest adresem łącza, którym pakiet wychodzi, więc ISP odpowiada na znany sobie /31.
+  - T06 NTP
+    - Cel: Uwierzytelniony czas z 10.10.50.11 (sekcja 20).
+    - Urządzenie: R1, R-HQ1, DS1, AS1
+    - Komenda: show ntp status; show ntp associations
+    - Oczekiwany wynik: R1 i R-HQ1: zsynchronizowane (stratum 11, źródło 10.10.50.11). DS1 i AS1: serwer 10.10.50.11 odpowiada (reach 377), ale status unsynchronized (stratum 16).
+    - Zrzuty: T04-T06-T07-T13_R1_cz1.png, T06_R-HQ1_ntp.png, T06-T13_DS1_fragment.png, T06-T11_AS1_fragment.png
+    - Wniosek: Uwierzytelniony NTP działa na routerach IOSv. Przełączniki IOSvL2 w GNS3 nie synchronizują się mimo odpowiedzi serwera; prawdopodobnie przyczyną jest dryf zegara emulowanego przełącznika, nie konfiguracja.
+  - T07 Syslog
+    - Cel: Logi z urządzeń docierają na 10.10.50.11 (sekcja 21).
+    - Urządzenie: DS1, R1, AS1, R-HQ1, srw1
+    - Komenda: Na urządzeniach: configure terminal, end. Na srw1: grep CONFIG_I /var/log/network.log | tail -n 8
+    - Oczekiwany wynik: Wpisy ze źródeł 10.6.6.6 (R1), 10.2.2.2 (R-HQ1), 10.10.99.1 (AS1) i 10.4.4.4 (DS1).
+    - Zrzuty: T04-T06-T07-T13_R1_cz1.png, T05-T07_R-HQ1.png, T07-T10_srw1_log.png, T12-T07-T10_DS1.png, T07-T10-T13_AS1_fragment.png
+    - Wniosek: Syslog dociera z centrali, z oddziału (R1 dowodzi, że wan-oddzialy go przepuszcza) i z przełączników (AS1 dowodzi, że ACL zarzadzanie go przepuszcza); źródłem jest stały Loopback0.
+  - T08 SSH tylko z serwera zarządzającego
+    - Cel: Dostęp zarządzający z 10.10.50.12 i odmowa z pozostałych źródeł (sekcje 12–14).
+    - Urządzenie: srw2, DS1
+    - Komenda: srw2: test portu 22 na 10.10.99.1; pętla ssh netadmin@adres „show ip ssh” do AS1, DS1, R1 i R-HQ1. DS1: ssh -l netadmin 10.10.99.1
+    - Oczekiwany wynik: Z srw2: port 22 OTWARTY, banner prawny i SSH Version 2.0 z czterech urządzeń. Z DS1: Connection refused by remote host.
+    - Zrzuty: T08_DS1_odmowa.png, T08_srw2_port22_OTWARTY.png, T08_srw2_ssh_2.png
+    - Wniosek: SSH v2 działa z 10.10.50.12, a access-class 99 odrzuca sesje z innych urządzeń.
+  - T09 SNMPv3
+    - Cel: Odczyt SNMPv3 authPriv z 10.10.50.12 (sekcja 22).
+    - Urządzenie: srw2
+    - Komenda: snmpget 10.10.99.1 1.3.6.1.2.1.1.5.0 (to samo dla 10.4.4.4 i 10.6.6.6); snmpset 10.10.99.1 1.3.6.1.2.1.1.5.0 s test
+    - Oczekiwany wynik: snmpget zwraca AS1.lab.internal, DS1.lab.internal i R1.lab.internal; snmpset kończy się błędem (Reason: noAccess), bo grupa MONITOR-GRP ma tylko read.
+    - Zrzuty: T09_srw2_snmp.png
+    - Wniosek: SNMPv3 (SHA, AES-128) działa na przełączniku, rdzeniu i routerze, a zmiana przez SNMP jest niemożliwa.
+    - Korekta po teście: Hasła użytkownika netmon na urządzeniach nie zgadzały się z plikiem ~/.snmp/snmp.conf (Authentication failure); po ich ujednoliceniu odczyt działa.
+  - T10 TFTP
+    - Cel: Pobieranie plików z 10.10.50.10 (sekcja 10).
+    - Urządzenie: AS1, DS1, R1
+    - Komenda: copy tftp://10.10.50.10/test.txt flash:test.txt
+    - Oczekiwany wynik: [OK - 10 bytes] na trzech urządzeniach; log dnsmasq: sent /srv/tftp/test.txt do 10.10.99.1, 10.4.4.4 i 10.6.6.6.
+    - Zrzuty: T07-T10_srw1_log.png, T10_srw1_log.png, T10_R1_copy-tftp.png, T12-T07-T10_DS1.png, T07-T10-T13_AS1_fragment.png
+    - Wniosek: TFTP z Loopback0 jako źródłem przechodzi przez ACL zarzadzanie (AS1) i wan-oddzialy (R1), a odpowiedzi z portów 50000–50100 przez ACL serwery.
+  - T11 Zabezpieczenia L2: snooping, port security, DAI
+    - Cel: DHCP snooping, port security i DAI na portach AS (sekcje 16–18).
+    - Urządzenie: AS1, AS3
+    - Komenda: AS1: show ip dhcp snooping; show ip arp inspection interfaces; show errdisable recovery. AS1–AS5: show run | include arp inspection vlan. AS3: show port-security interface Gi2/2; show port-security address
+    - Oczekiwany wynik: AS1: snooping dla VLAN 10 i 30, opcja 82 wyłączona, Gi0/0–1 trusted, 15 pps na portach hostów; DAI z Gi0/0–1 trusted i limitem 15 pps (burst interval 1) na portach hostów; errdisable recovery włączone dla arp-inspection, bpduguard, dhcp-rate-limit i psecure-violation (60 s). AS3: Gi2/2 Secure-up, Maximum 1, SecureConfigured 0242.6b6f.cf00 (Gi2/2) i 0242.2ef7.7600 (Gi2/3) w VLAN 50. ip arp inspection vlan: AS1, AS4 i AS5 10,30; AS2 10,30,40; AS3 20,30 (jak w snoopingu).
+    - Zrzuty: T06-T11_AS1_fragment.png, T11_AS3_port-security.png, A2_AS1_konfiguracja.png, T11_AS1_DAI.png, T11_DAI-vlan_AS1.png, T11_DAI-vlan_AS2.png, T11_DAI-vlan_AS3.png, T11_DAI-vlan_AS4.png, T11_DAI-vlan_AS5.png
+    - Wniosek: Fałszywy serwer DHCP, sfałszowany ARP i obcy host na porcie serwera są blokowane na porcie dostępowym.
+    - Korekta po teście: DAI nie było włączone (arp-inspection Disabled, Gi0/0–1 Untrusted); po wdrożeniu bloku z sekcji 18 działa.
+  - T12 ACL: liczniki
+    - Cel: Liczniki ACL potwierdzają ruch dozwolony i zablokowany (sekcje 14, 15).
+    - Urządzenie: DS1, DS2
+    - Komenda: show access-lists wan-oddzialy; show access-lists serwery; show access-lists zarzadzanie
+    - Oczekiwany wynik: Liczniki rosną dla wpisów: wan-oddzialy (OSPF multicast i unicast, syslog, NTP), serwery (HSRP, NTP, SSH, SNMP, TFTP 50000–50100, echo od .12, deny), zarzadzanie (HSRP na DS1; ruch zarządzania na DS2, który jest Active dla VLAN 99).
+    - Zrzuty: T12-T07-T10_DS1.png, T12_DS2_zarzadzanie.png
+    - Wniosek: ACL przepuszczają dokładnie ruch zaplanowany w projekcie i liczą ruch zabroniony; rosnący licznik dowodzi, że reguła jest używana.
+  - T13 QoS: shaping i kolejka EF
+    - Cel: Znakowanie EF na AS i kolejka priorytetowa na WAN (sekcje 23, 24).
+    - Urządzenie: DS1, R1, AS1
+    - Komenda: DS1: show policy-map interface Gi2/0. R1: show policy-map interface Gi0/0 i Gi0/3. AS1: show policy-map interface Gi0/2
+    - Oczekiwany wynik: WAN-SHAPE z cir 2000000 i pakietami w class-default (DS1 Gi2/0, R1 Gi0/0 i Gi0/3); klasa VOICE-WAN z Match dscp ef (46) i Priority 512 kbps; na AS1 polityka MARK-IN z klasami VOICE (set dscp ef) i class-default (set dscp default).
+    - Zrzuty: T04-T06-T07-T13_R1_cz1.png, T13-T05_R1_cz2.png, T06-T13_DS1_fragment.png, T07-T10-T13_AS1_fragment.png
+    - Wniosek: Shaping 2 Mb/s, kolejka priorytetowa dla EF i znakowanie na porcie dostępowym są wdrożone. Efekt kolejkowania widać dopiero pod obciążeniem (potrzebny generator ruchu).
+
+Uzasadnienie: Test to komenda show i wynik, który da się porównać z projektem, więc każdy wniosek można sprawdzić zrzutem. Testy obejmują routing (T01, T04, T05), bramę i STP (T02, T03), usługi (T06, T07, T09, T10), dostęp i filtrowanie (T08, T11, T12) i QoS (T13). Awarie opisuje sekcja 31.
+
+================================================================
+31. AWARIE Z DIAGNOZĄ
+================================================================
+
+Cel: Pokazać, że redundancja (HSRP, OSPF, floating static, łącza krzyżowe oddziałów) przejmuje ruch po awarii i wraca po naprawie, oraz że przyczynę da się odczytać z komend show.
+
+Wybór: Pięć celowych awarii (B1–B5) wywoływanych przez shutdown portów, po jednej na raz. Każda ma zrzuty przed awarią, w jej trakcie i po powrocie (pliki B1-…, B2-… itd., folder screenshots/awarie/). Po powrocie odczekać około 90 s (preempt delay 60 s plus OSPF) i potwierdzić stan (show standby brief, show ip route) przed następną awarią; w stanie awarii nie zapisywać konfiguracji. Track widzi tylko własny port, więc awarię routera symulują shutdown portów (po stronie sąsiadów dla R-HQ1, wszystkich portów dla DS1 i R1).
+  - B1 Awaria R-HQ1
+    - Opis: DS1: interface Gi0/1, shutdown. DS2: interface Gi0/0, shutdown. R-HQ1 traci oba łącza do DS.
+    - Oczekiwany efekt: Trasa domyślna tylko przez R-HQ2 (DS1 przez 10.0.0.20, DS2 przez 10.0.0.22). Priorytety HSRP spadają o 6 (104 zamiast 110, 94 zamiast 100) bez przełączenia bramy. Ping z srw2 do 10.1.1.1 działa.
+    - Zrzuty: B1-1-2_DS1_przed-awaria.png, B1-3_DS2_awaria.png, B1-4_DS1_po10s.png, B1-5_DS2_po10s.png, B1-6_srw2_ping.png, B1-9_DS1_po90s.png
+    - Diagnoza z show: DS1: show ip route 0.0.0.0; show track (Track 2 Down); show standby brief. DS2: show track (Track 1 Down); show ip route 0.0.0.0. srw2: ping -c 3 10.1.1.1.
+    - Wniosek: Jedna utrata uplinku (−6) nie przełącza HSRP (104 > 100), bo awarię pokrywa routing OSPF: ruch wychodzi przez R-HQ2.
+    - Powrót: no shutdown na obu portach. Po około 60 s DS1 znów ma dwa next-hopy, a priorytety wracają do 110/100.
+  - B2 Łącze R-HQ1–ISP1
+    - Opis: R-HQ1: interface Gi0/1, shutdown (łącze do ISP1).
+    - Oczekiwany efekt: Trasa floating static (AD 5) przez ISP2 (10.0.0.4) zastępuje trasę przez ISP1; ping na 10.1.1.1 działa z R-HQ1 i z srw2.
+    - Zrzuty: B2-1_R-HQ1_przed.png, B2-2-3_R-HQ1_awaria_po5s.png, B2-4_srw2_ping.png, B2-5_R-HQ1_nat.png, B2-8_R-HQ1_powrot.png
+    - Diagnoza z show: R-HQ1: show ip route 0.0.0.0 (static, distance 5, przez 10.0.0.4); ping 10.1.1.1; show ip nat translations (inside global 10.0.0.5 dla ruchu przez Gi0/2). srw2: ping -c 3 10.1.1.1.
+    - Wniosek: R-HQ1 przechodzi na ISP2 bez udziału operatora, a PAT podstawia adres łącza, którym pakiet teraz wychodzi.
+    - Powrót: no shutdown. Trasa wraca na 10.0.0.0 (distance 1).
+  - B3 Awaria DS1
+    - Opis: DS1: interface range Gi0/0 - 3 , Gi1/0 - 2 , Gi2/0 - 1, shutdown. DS1 traci wszystkie łącza.
+    - Oczekiwany efekt: DS2 Active dla wszystkich 6 grup HSRP; R1 wychodzi tylko przez DS2 (10.0.0.36); z OSPF znika sąsiad 10.4.4.4; ping z srw2 działa.
+    - Zrzuty: B3-1_DS2_przed.png, B3-2_R1_przed.png, B3-3_DS1_awaria.png, B3-4_DS2_po45s.png, B3-5_R1_po45s.png, B3-6_srw2_ping.png, B3-7_DS1_powrot.png, B3-8_DS1_po90s.png
+    - Diagnoza z show: DS2: show standby brief. R1: show ip route 0.0.0.0; show ip ospf neighbor. srw2: ping -c 3 10.1.1.1.
+    - Wniosek: DS2 przejmuje całą centralę. Po powrocie DS1 odzyskuje rolę Active dopiero po preempt delay 60 s, czyli z kompletną tablicą routingu.
+    - Powrót: no shutdown tego samego zakresu. Po 90 s na DS1: show standby brief (Active na 10, 20, 50) i show spanning-tree root (DS1 znów root dla 10, 20, 50).
+  - B4 Awaria R1
+    - Opis: R1: interface range Gi0/0 - 3, shutdown. R1 traci wszystkie łącza.
+    - Oczekiwany efekt: HSRP w oddziale A przechodzi na R2 (Gi0/2.10, .30, .99 Active); DS1 idzie do 10.10.12.0/25 przez R2 (10.0.0.35) z metryką 60 (10 + koszt 50 podinterfejsu krzyżowego); ping z srw2 do AS4 (10.10.99.17) działa obwodem krzyżowym (AS4 Gi0/1).
+    - Zrzuty: B4-1_DS1_przed.png, B4-2_R2_przed.png, B4-3_srw2_ping_przed.png, B4-4_R1_awaria.png, B4-5_DS1_po45s.png, B4-6_R2_po45s.png, B4-7_srw2_ping_po45s.png, B4-8_R1_powrot.png, B4-9_R1_po90s.png, B4-10_DS1_po90s.png
+    - Diagnoza z show: DS1: show ip route 10.10.12.0. R2: show standby brief. srw2: ping -c 3 10.10.99.17.
+    - Wniosek: Koszt 50 na podinterfejsach krzyżowych sprawia, że trasa przez router standby jest używana dopiero po awarii routera Active (sekcja 25).
+    - Powrót: no shutdown. Po 90 s R1 jest znów Active (Gi0/1.x po preempt), a trasa DS1 wraca na 10.0.0.33 z metryką 20.
+  - B5 Łącze R1–DS1
+    - Opis: DS1: interface Gi2/0, shutdown. R1: interface Gi0/0, shutdown.
+    - Oczekiwany efekt: OSPF przerzuca ruch na objazd: DS1 do 10.10.12.0/25 ma trzy równorzędne trasy z metryką 40 zamiast 20 (przez 10.0.0.35 R2, 10.0.0.20 R-HQ2 i 10.0.0.16 R-HQ1; każda prowadzi przez DS2 i R1). HSRP w oddziale się nie przełącza: grupy A zostają Active na R1 z Pri 114 (jedna awaria uplinku, 114 > 110). R1 wychodzi tylko przez 10.0.0.36. Ping z srw2 do AS4 działa.
+    - Zrzuty: B5-1_DS1_przed.png, B5-2_R1_przed.png, B5-3_DS1_awaria.png, B5-4_R1_awaria.png, B5-5_DS1_po10s.png, B5-6_R1_po10s.png, B5-7_srw2_ping_po10s.png, B5-8_DS1_powrot.png, B5-9_R1_powrot.png, B5-10_DS1_po60s.png
+    - Diagnoza z show: DS1: show ip route 10.10.12.0. R1: show track (Track 1 Down); show standby brief; show ip route 0.0.0.0. srw2: ping -c 3 10.10.99.17.
+    - Wniosek: Pojedynczą awarię łącza WAN pokrywa routing, nie przełączenie bramy: HSRP zostaje, a OSPF znajduje objazd przez DS2.
+    - Powrót: no shutdown na obu portach. Po 60 s trasa na DS1 wraca na 10.0.0.33 z metryką 20. Jeśli sąsiad R1 utknie w EXSTART: sprawdzić, czy wan-oddzialy ma linię permit ospf 10.0.0.32 0.0.0.7 10.0.0.32 0.0.0.7 (unicast OSPF).
+
+Uzasadnienie: B1 i B2 sprawdzają brzeg (R-HQ i ISP), B3 rdzeń (DS1), B4 i B5 oddział (router i łącze WAN). Awarie są pojedyncze, bo projekt pokrywa pojedynczą awarię; dwie jednoczesne utraty uplinku na jednym urządzeniu (−12) przełączają HSRP z założenia i nie są celem tych testów.
+
+================================================================
+32. KOMPROMISY I OGRANICZENIA (ZBIORCZO)
+================================================================
+
+Cel: Zebrać w jednym miejscu świadome uproszczenia projektu i ograniczenia środowiska laboratoryjnego (uzupełnienie pól Kompromisy w sekcjach 1–27).
+
+Wybór:
+  - Topologia i skala
+    - Pojedynczy przełącznik w oddziale (router chroniony łączami krzyżowymi, HSRP i podpięciem do obu DS). Obwody L2 dla łączy krzyżowych to założenie, a WAN to prywatny Ethernet.
+    - Brak łączy R-HQ1–R-HQ2 i R1–R2 (IOSv ma 4 porty, wszystkie zajęte). Mesh do ISP z route-map zamiast multihomingu BGP.
+    - Pojedyncze AS reprezentują po dwa realne przełączniki (centrala ok. 220 portów na 6 przełączników). 10 serwerów reprezentują dwa węzły (srw1, srw2), a adresy .10 i .11 stoją na jednym hoście.
+    - Adresy łączy do ISP z 10/8 to uproszczenie (w realnej sieci publiczne).
+  - Adresacja, routing i redundancja
+    - Głos w centrali ma /23. Brak bloków per lokalizacja, więc brak sumaryzacji tras.
+    - DHCP centralny: po awarii WAN oddział nie dostanie nowych adresów, ważne dzierżawy działają.
+    - Na AS trasa domyślna zamiast ip default-gateway (obejście obrazu IOSvL2).
+    - Track na line-protocol nie widzi awarii samego R-HQ (symulacja: shutdown portów). Dwa komplety priorytetów HSRP (110/100 na DS, 120/110 na routerach); kryterium to różnica 10.
+  - Bezpieczeństwo
+    - Jedno hasło i jeden klucz na wszystkich urządzeniach; klucze OSPF, HSRP i NTP są jawnym tekstem w show run; md5 i typ 5 zamiast silniejszych (ograniczenie obrazu).
+    - Ochrona VLAN 20 leży w zakazach 10/8 w ACL pozostałych VLAN-ów; VLAN 20 bez internetu.
+    - Trust w snoopingu i DAI jest binarny: wpięcie w uplink zamiast DS omija ochronę. Statyczny MAC serwera wiąże port z konkretnym węzłem (po usunięciu i dodaniu węzła trzeba go zmienić).
+    - TFTP tylko do odczytu, bez szyfrowania. Trapy SNMP bez odbiornika. Log na końcowych deny w ACL niewdrożony.
+    - Izolacja gości (PVLAN) tylko w dokumentacji; Root Guard i Loop Guard rozważone i pominięte.
+  - QoS
+    - Shaping 2 Mb/s to wartość laboratoryjna. Klasyfikacja po zakresie portów UDP da się oszukać, a efekt kolejkowania widać tylko pod obciążeniem.
+  - Środowisko GNS3 i obrazy
+    - IOSvL2: wszystkie porty mają negotiation auto (komendy duplex i speed są odrzucane); co ok. 15 s pojawia się fałszywy %CDP-4-DUPLEX_MISMATCH (kosmetyczny).
+    - Zegary IOSvL2 nie synchronizują się z NTP (routery IOSv tak).
+    - Bannery exec i incoming (tekst licencyjny Cisco) wracają po restarcie mimo no banner i wr.
+    - Tracebacki %SYS-3-CPUHOG po skonfigurowaniu PAT (wolny emulowany procesor), nieszkodliwe.
+    - Kontenery srw1 i srw2 tracą stan po zamknięciu projektu; stan odtwarzają skrypty. VPCS jest niedostępny, więc hosty testowe to kontenery ubuntu z udhcpc.
+
+================================================================
+33. POZA LABEM (TYLKO DOKUMENTACJA)
+================================================================
+
+Cel: Wskazać technologie, które znają kandydaci na poziomie CCNA, a które świadomie nie weszły do labu, razem z miejscem, w którym by pasowały.
+
+Wybór: Zasada projektu: technologia wchodzi do labu, gdy da się powiedzieć „po co tu” i pokazać ją komendą show. Poniższe nie przeszły tej próby i są tylko opisane.
+  - IPv6: osobny prefiks na VLAN i OSPFv3; w labie tylko IPv4.
+  - PVLAN: izolacja gości (VLAN 40) tak, by widzieli tylko bramę, nie siebie nawzajem.
+  - VTP: w labie tryb transparent i VLAN-y tworzone ręcznie; tryby server i client tylko w dokumentacji.
+  - EIGRP: alternatywa dla OSPF; w projekcie OSPF jako protokół otwarty (sekcja 2).
+  - BGP: multihoming do dwóch ISP; zastąpiony trasami floating static i route-mapami PAT (sekcja 5).
+  - IPsec i GRE: szyfrowane tunele do oddziałów przez internet zamiast prywatnego WAN Ethernet.
+  - VRF: osobne tablice routingu dla gości i zarządzania.
+  - VRRP i GLBP: alternatywy dla HSRP (VRRP jako standard otwarty, GLBP dzieli ruch między bramy).
+  - WLC i AP: sieć bezprzewodowa; w labie klienci tylko po kablu.
+  - NETCONF: konfiguracja i odczyt przez API zamiast CLI; w labie bez automatyzacji.
+  - Multi-area OSPF: odrzucone (6 routerów, brak bloków do sumaryzacji), sekcja 2.

@@ -1,0 +1,246 @@
+! Konfiguracja AS3 (show running-config)
+! Rola: przełącznik dostępowy L2 centrali z portami serwerów srw1 i srw2 (VLAN 50) oraz VLAN 20
+! Hasła i klucze zamaskowane (<hasło>, <klucz>).
+! Pominięto komentarze "!" i bannery licencyjne Cisco (banner exec, banner incoming).
+!
+version 15.2
+service timestamps debug datetime msec
+service timestamps log datetime msec localtime show-timezone
+no service password-encryption
+service compress-config
+service sequence-numbers
+hostname AS3
+boot-start-marker
+boot-end-marker
+logging discriminator noduplex mnemonics drops DUPLEX\_MISMATCH
+logging buffered discriminator noduplex 16384 informational
+logging console errors
+logging monitor warnings
+enable secret 5 <hasło>
+username netadmin privilege 15 secret 5 <hasło>
+aaa new-model
+aaa authentication login default local
+aaa authorization exec default local
+aaa session-id common
+clock timezone CET 1 0
+clock summer-time CEST recurring last Sun Mar 2:00 last Sun Oct 3:00
+vtp mode transparent
+ip arp inspection vlan 20,30
+ip arp inspection validate src-mac dst-mac ip
+ip dhcp snooping vlan 20,30
+no ip dhcp snooping information option
+ip dhcp snooping
+no ip domain-lookup
+ip domain-name lab.internal
+ip cef
+no ipv6 cef
+errdisable recovery cause bpduguard
+errdisable recovery cause psecure-violation
+errdisable recovery cause dhcp-rate-limit
+errdisable recovery cause arp-inspection
+errdisable recovery interval 60
+spanning-tree mode rapid-pvst
+spanning-tree portfast edge default
+spanning-tree portfast edge bpduguard default
+spanning-tree extend system-id
+vlan 20
+ name Wrazliwe
+vlan 30
+ name Glos
+vlan 50
+ name Serwery
+vlan 99
+ name Zarzadzanie
+vlan 998
+ name puste
+vlan 999
+ name native
+class-map match-all VOICE
+ match access-group name QOS-VOICE
+policy-map MARK-IN-DEFAULT
+ class class-default
+  set dscp default
+policy-map MARK-IN
+ class VOICE
+  set dscp ef
+ class class-default
+  set dscp default
+interface GigabitEthernet0/0
+ description trunk do DS1 Gi1/2
+ switchport trunk allowed vlan 20,30,50,99
+ switchport trunk encapsulation dot1q
+ switchport trunk native vlan 999
+ switchport mode trunk
+ ip arp inspection trust
+ negotiation auto
+ ip dhcp snooping trust
+interface GigabitEthernet0/1
+ description trunk do DS2 Gi1/2
+ switchport trunk allowed vlan 20,30,50,99
+ switchport trunk encapsulation dot1q
+ switchport trunk native vlan 999
+ switchport mode trunk
+ ip arp inspection trust
+ negotiation auto
+ ip dhcp snooping trust
+interface GigabitEthernet0/2
+ switchport access vlan 20
+ switchport mode access
+ switchport voice vlan 30
+ switchport port-security maximum 2
+ switchport port-security mac-address sticky
+ switchport port-security
+ negotiation auto
+ service-policy input MARK-IN
+ ip dhcp snooping limit rate 15
+interface GigabitEthernet0/3
+ switchport access vlan 20
+ switchport mode access
+ switchport voice vlan 30
+ switchport port-security maximum 2
+ switchport port-security mac-address sticky
+ switchport port-security
+ negotiation auto
+ service-policy input MARK-IN
+ ip dhcp snooping limit rate 15
+interface GigabitEthernet1/0
+ switchport access vlan 20
+ switchport mode access
+ switchport voice vlan 30
+ switchport port-security maximum 2
+ switchport port-security mac-address sticky
+ switchport port-security
+ negotiation auto
+ service-policy input MARK-IN
+ ip dhcp snooping limit rate 15
+interface GigabitEthernet1/1
+ switchport access vlan 20
+ switchport mode access
+ switchport voice vlan 30
+ switchport port-security maximum 2
+ switchport port-security mac-address sticky
+ switchport port-security
+ negotiation auto
+ service-policy input MARK-IN
+ ip dhcp snooping limit rate 15
+interface GigabitEthernet1/2
+ switchport access vlan 20
+ switchport mode access
+ switchport voice vlan 30
+ switchport port-security maximum 2
+ switchport port-security mac-address sticky
+ switchport port-security
+ negotiation auto
+ service-policy input MARK-IN
+ ip dhcp snooping limit rate 15
+interface GigabitEthernet1/3
+ switchport access vlan 20
+ switchport mode access
+ switchport voice vlan 30
+ switchport port-security maximum 2
+ switchport port-security mac-address sticky
+ switchport port-security
+ negotiation auto
+ service-policy input MARK-IN
+ ip dhcp snooping limit rate 15
+interface GigabitEthernet2/0
+ switchport access vlan 20
+ switchport mode access
+ switchport voice vlan 30
+ switchport port-security maximum 2
+ switchport port-security mac-address sticky
+ switchport port-security
+ negotiation auto
+ service-policy input MARK-IN
+ ip dhcp snooping limit rate 15
+interface GigabitEthernet2/1
+ switchport access vlan 20
+ switchport mode access
+ switchport voice vlan 30
+ switchport port-security maximum 2
+ switchport port-security mac-address sticky
+ switchport port-security
+ negotiation auto
+ service-policy input MARK-IN
+ ip dhcp snooping limit rate 15
+interface GigabitEthernet2/2
+ switchport access vlan 50
+ switchport mode access
+ switchport port-security mac-address 0242.6b6f.cf00
+ switchport port-security
+ negotiation auto
+ service-policy input MARK-IN-DEFAULT
+interface GigabitEthernet2/3
+ switchport access vlan 50
+ switchport mode access
+ switchport port-security mac-address 0242.2ef7.7600
+ switchport port-security
+ negotiation auto
+ service-policy input MARK-IN-DEFAULT
+interface GigabitEthernet3/0
+ switchport access vlan 998
+ switchport mode access
+ shutdown
+ negotiation auto
+interface GigabitEthernet3/1
+ switchport access vlan 998
+ switchport mode access
+ shutdown
+ negotiation auto
+interface GigabitEthernet3/2
+ switchport access vlan 998
+ switchport mode access
+ shutdown
+ negotiation auto
+interface GigabitEthernet3/3
+ switchport access vlan 998
+ switchport mode access
+ shutdown
+ negotiation auto
+interface Vlan1
+ no ip address
+ shutdown
+interface Vlan99
+ ip address 10.10.99.3 255.255.255.240
+ip forward-protocol nd
+no ip http server
+no ip http secure-server
+ip route 0.0.0.0 0.0.0.0 10.10.99.14
+ip ssh version 2
+ip ssh server algorithm encryption aes128-ctr aes192-ctr aes256-ctr
+ip ssh client algorithm encryption aes128-ctr aes192-ctr aes256-ctr
+ip access-list standard SNMP-MGMT
+ permit 10.10.50.12
+ip access-list extended QOS-VOICE
+ permit udp any any range 16384 32767
+logging host 10.10.50.11 discriminator noduplex
+access-list 99 permit 10.10.50.12
+snmp-server group netmon v3 priv
+snmp-server group MONITOR-GRP v3 priv read MONITOR access SNMP-MGMT
+snmp-server view MONITOR mib-2 included
+snmp-server view MONITOR cisco included
+snmp-server enable traps snmp linkdown linkup
+snmp-server host 10.10.50.12 version 3 priv netmon
+control-plane
+banner login ^C
+UWAGA: system tylko dla uprawnionych uzytkownikow.
+Dostep i dzialania sa monitorowane i rejestrowane.
+Nieuprawniony dostep jest zabroniony i podlega odpowiedzialnosci prawnej.
+^C
+line con 0
+ exec-timeout 5 0
+ logging synchronous
+line aux 0
+line vty 0 4
+ access-class 99 in
+ exec-timeout 5 0
+ transport input ssh
+line vty 5 15
+ access-class 99 in
+ exec-timeout 5 0
+ transport input ssh
+ntp authentication-key 1 md5 <klucz> 7
+ntp authenticate
+ntp trusted-key 1
+ntp server 10.10.50.11 key 1
+end
