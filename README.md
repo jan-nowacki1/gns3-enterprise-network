@@ -2,7 +2,8 @@
 
 Projekt sieci dla firmy (ok. 300 osób, 660 hostów: centrala i dwa oddziały) zbudowany w programie GNS3 na urządzeniach
 Cisco IOSv i IOSvL2, na poziomie CCNA. W repozytorium są: schemat, uzasadnione decyzje projektowe (cel, wybór,
-alternatywy, kompromisy), konfiguracje 13 urządzeń oraz zrzuty z 13 testów i 5 celowych awarii.
+alternatywy, kompromisy), konfiguracje 13 urządzeń oraz zrzuty z 13 testów i 5 celowych awarii. czas realizacji -
+ok. 6 tygodni październik-listopad 2026
 
 <p align="center"><img src="docs/schemat_topologii.png" alt="Schemat topologii" width="620"></p>
 
