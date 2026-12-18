@@ -1,6 +1,6 @@
 #!/bin/bash
 # srw2: klient SSH i SNMP serwera zarządzającego.
-# Skrypt pomocniczy, poza zakresem CCNA. Przygotowany z pomocą asystenta AI; autor projektu nie jest jego autorem.
+# Skrypt pomocniczy, poza zakresem projektu. Przygotowany z pomocą asystenta AI; autor projektu nie jest jego autorem.
 # Hasła i klucze zamaskowane (<hasło>, <klucz>).
 # Wklejany w konsoli srw2 po każdym otwarciu projektu GNS3 (kontener nie zachowuje stanu).
 command -v snmpget >/dev/null && command -v ssh >/dev/null || {
