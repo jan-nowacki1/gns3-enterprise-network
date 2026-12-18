@@ -7,9 +7,14 @@ ok. 6 tygodni październik-listopad 2026
 
 <p align="center"><img src="docs/schemat_topologii.png" alt="Schemat topologii" width="620"></p>
 
-Topologia w GNS3 (węzły NAT1 i NAT2 służyły tylko do instalacji pakietów na serwerach i nie są częścią sieci):
+<details>
+<summary>Topologia w GNS3 (zrzut z programu)</summary>
+
+Węzły NAT1 i NAT2 służyły tylko do instalacji pakietów na serwerach i nie są częścią sieci.
 
 <p align="center"><img src="docs/topologia_gns3.png" alt="Topologia w GNS3" width="380"></p>
+
+</details>
 
 ## Co zawiera projekt
 
