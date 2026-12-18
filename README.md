@@ -1,7 +1,7 @@
 # Sieć korporacyjna w GNS3: redundancja, routing i zabezpieczenia
 
 Projekt sieci dla firmy (ok. 300 osób, 660 hostów: centrala i dwa oddziały) zbudowany w programie GNS3 na urządzeniach
-Cisco IOSv i IOSvL2, na poziomie CCNA. W repozytorium są: schemat, uzasadnione decyzje projektowe (cel, wybór,
+Cisco IOSv i IOSvL2. W repozytorium są: schemat, uzasadnione decyzje projektowe (cel, wybór,
 alternatywy, kompromisy), konfiguracje 13 urządzeń oraz zrzuty z 13 testów i 5 celowych awarii. czas realizacji -
 ok. 6 tygodni październik-listopad 2026
 
@@ -64,7 +64,7 @@ Każda decyzja ma ten sam układ: **Cel, Wybór, Uzasadnienie, Alternatywy, Komp
   nie zmierzono pod obciążeniem.
 - Adresy łączy do ISP pochodzą z bloku 10/8 (w realnej sieci byłyby publiczne), a IOSv ma 4 porty, więc nie ma łączy
   R-HQ1–R-HQ2 i R1–R2.
-- Serwery Linux są elementem pomocniczym, poza zakresem CCNA (patrz niżej).
+- Serwery Linux są elementem pomocniczym
 
 ## Wykorzystanie asystenta AI
 
