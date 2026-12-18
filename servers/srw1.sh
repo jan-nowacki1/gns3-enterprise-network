@@ -1,6 +1,6 @@
 #!/bin/bash
 # srw1: dnsmasq (DHCP, DNS, TFTP), chrony (NTP), rsyslog (syslog).
-# Skrypt pomocniczy, poza zakresem CCNA. Przygotowany z pomocą asystenta AI; autor projektu nie jest jego autorem.
+# Skrypt pomocniczy, poza zakresem projektu. Przygotowany z pomocą asystenta AI; autor projektu nie jest jego autorem.
 # Hasła i klucze zamaskowane (<hasło>, <klucz>).
 # Wklejany w konsoli srw1 po każdym otwarciu projektu GNS3 (kontener nie zachowuje stanu).
 command -v dnsmasq >/dev/null || {
