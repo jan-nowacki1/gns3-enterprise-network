@@ -254,7 +254,7 @@ Kompromisy: Jedno hasło na wszystkich urządzeniach (w produkcji centralne AAA,
 
 Cel: Ostrzeżenie prawne przed logowaniem.
 
-Wybór: banner login # z treścią: „UWAGA: system tylko dla uprawnionych uzytkownikow. Dostep i dzialania sa monitorowane i rejestrowane. Nieuprawniony dostep jest zabroniony i podlega odpowiedzialnosci prawnej.” Na wszystkich 13 urządzeniach (R-HQ1/2, DS1/2, AS1–AS5, R1/R2 oraz ISP1 i ISP2). Domyślne bannery exec i incoming obrazów IOSv/IOSvL2 zostają: no banner exec i no banner incoming nie utrzymują się po restarcie, bo obraz przywraca je mimo zapisania konfiguracji (zweryfikowane w labie)..
+Wybór: banner login # z treścią: „UWAGA: system tylko dla uprawnionych uzytkownikow. Dostep i dzialania sa monitorowane i rejestrowane. Nieuprawniony dostep jest zabroniony i podlega odpowiedzialnosci prawnej.” Na wszystkich 13 urządzeniach (R-HQ1/2, DS1/2, AS1–AS5, R1/R2 oraz ISP1 i ISP2). Domyślne bannery exec i incoming obrazów IOSv/IOSvL2 zostają: no banner exec i no banner incoming nie utrzymują się po restarcie, bo obraz przywraca je mimo zapisania konfiguracji (zweryfikowane w labie).
 
 Uzasadnienie: Bez słowa „welcome” (słaba podstawa prawna). Bez nazwy firmy, modelu i adresów w bannerze logowania (informacja dla atakującego). Ogranicznik #, bo ^C przy wklejaniu nie działa. Bez polskich znaków i # w treści. Bannery exec i incoming to tekst licencyjny Cisco dołączany do obrazów laboratoryjnych (ograniczenie użycia do ewaluacji, demonstracji i nauki oraz zakaz użycia produkcyjnego). Nie są częścią projektu, więc przy dokumentowaniu konfiguracji można je zostawić albo pominąć w wydrukach.
 
