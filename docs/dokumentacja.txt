@@ -760,7 +760,7 @@ Wybór:
 33. POZA LABEM (TYLKO DOKUMENTACJA)
 ================================================================
 
-Cel: Wskazać technologie, które znają kandydaci na poziomie CCNA, a które świadomie nie weszły do labu, razem z miejscem, w którym by pasowały.
+Cel: Wskazać popularne technologie sieciowe, które świadomie nie weszły do labu, razem z miejscem, w którym by pasowały.
 
 Wybór: Zasada projektu: technologia wchodzi do labu, gdy da się powiedzieć „po co tu” i pokazać ją komendą show. Poniższe nie przeszły tej próby i są tylko opisane.
   - IPv6: osobny prefiks na VLAN i OSPFv3; w labie tylko IPv4.
