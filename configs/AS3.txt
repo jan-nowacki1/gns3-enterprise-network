@@ -12,7 +12,7 @@ service sequence-numbers
 hostname AS3
 boot-start-marker
 boot-end-marker
-logging discriminator noduplex mnemonics drops DUPLEX\_MISMATCH
+logging discriminator noduplex mnemonics drops DUPLEX_MISMATCH
 logging buffered discriminator noduplex 16384 informational
 logging console errors
 logging monitor warnings
