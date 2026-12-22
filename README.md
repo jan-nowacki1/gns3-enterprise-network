@@ -50,7 +50,7 @@ celowych awarii z diagnozą z poleceń `show`:
 
 | Folder | Zawartość |
 |---|---|
-| `docs/` | `dokumentacja.pdf` (decyzje projektowe, testy, awarie; ok. 40 stron A5) i ta sama treść jako `.txt`; `schemat_topologii.png` i `topologia_gns3.png` |
+| `docs/` | `dokumentacja.pdf` (decyzje projektowe, testy, awarie; 28 stron A5) i ta sama treść jako `.txt`; `schemat_topologii.png` i `topologia_gns3.png` |
 | `configs/` | Wydruk `show running-config` 13 urządzeń (hasła i klucze zamaskowane) |
 | `screenshots/` | zrzuty z konsoli: `testy/` i `awarie/B1` … `B5` |
 | `servers/` | skrypty serwerów Linux (DHCP, DNS, TFTP, NTP, syslog, klient SSH i SNMP) |
