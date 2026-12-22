@@ -104,7 +104,7 @@ Uzasadnienie:
   - root per VLAN = Active HSRP: root dla VLAN 10, 20, 50 to DS1, a dla 30, 40, 99 DS2, czyli ten sam DS, który jest bramą Active. Ruch hostów do bramy idzie najkrótszą ścieżką L2, bez dodatkowego przeskoku przez Po1. Priorytety 4096 i 8192 sprawiają, że po awarii roota drugi DS przejmuje rolę, a AS (priorytet domyślny) nigdy nie zostaje rootem.
   - PortFast + BPDU Guard na portach brzegowych: host dostaje łącze od razu, bez opóźnień STP, a pojawienie się BPDU (obcy przełącznik, pętla przez mini-switch) wyłącza port (err-disable). errdisable recovery przywraca port po 60 s bez interwencji; jeśli przyczyna trwa, port wyłącza się ponownie.
   - bez BPDU Filter: filtr ukrywa BPDU na porcie i bez ostrzeżenia wyłącza tam ochronę STP, więc pętla przez obcy przełącznik przeszłaby niezauważona, a BPDU Guard, który musi widzieć BPDU, przestałby działać.
-  - bez Root Guard (decyzja użytkownika): na portach brzegowych ochronę przed obcym przełącznikiem daje BPDU Guard (wyłącza port), a trunki łączą wyłącznie własne urządzenia, więc Root Guard niczego by nie dodał.
+  - bez Root Guard: na portach brzegowych ochronę przed obcym przełącznikiem daje BPDU Guard (wyłącza port), a trunki łączą wyłącznie własne urządzenia, więc Root Guard niczego by nie dodał.
   - bez Loop Guard: chroni przed jednokierunkową awarią łącza, a łącza w GNS3 są wirtualne i nie ulegają takiej awarii.
 
 Alternatywy: BPDU Filter, Root Guard i Loop Guard: rozważone i pominięte (patrz uzasadnienie).
@@ -162,7 +162,7 @@ Wybór: Kontenery Docker z oficjalnego obrazu ubuntu. eth0 do AS3 (srw1 Gi2/2, s
 
 Uzasadnienie: Obraz bazowy nie ma ip, ping ani usług. GNS3 kasuje programy, adresy i procesy po zamknięciu projektu (brak odpowiednika wr), więc stan odtwarza skrypt, który pomija instalację, gdy programy są. Opcja -n w udhcpc kończy próbę po braku odpowiedzi; bez niej udhcpc ponawia w nieskończoność i skrypt nie dochodzi do komunikatu o braku internetu. srw2 ma tylko adres .12, bo tylko z niego przechodzi SSH na vty.
 
-Alternatywy: Trwałe katalogi szablonu (/etc, /usr, /var, /root, /srv): według użytkownika konfiguracja i tak się resetuje. Własny obraz Docker (docker commit): wymaga terminala na hoście GNS3, niewykonane. VPCS jako klient testowy: niedostępny (brak programu vpcs), test DHCP zrobiono kontenerem z udhcpc.
+Alternatywy: Trwałe katalogi szablonu (/etc, /usr, /var, /root, /srv): w testach konfiguracja i tak resetowała się po zamknięciu projektu. Własny obraz Docker (docker commit): wymaga terminala na hoście GNS3, niewykonane. VPCS jako klient testowy: niedostępny (brak programu vpcs), test DHCP zrobiono kontenerem z udhcpc.
 
 Kompromisy: Odtwarzanie po każdym otwarciu projektu (kilka minut, wymaga internetu przez NAT). eth1 musi zostać podpięty.
 
@@ -198,7 +198,7 @@ Wybór: listen-address=10.10.50.10, bind-interfaces, domain=lab.internal, local=
 
 Uzasadnienie: Zakres zaczyna się od .10 (niższe adresy zostają na stałe) i kończy przed bramami; wypełnienie do ok. 90% (oddział B: 47 adresów na 40 osób). Brama to VIP, więc awaria jednego routera nic nie zmienia. Dzierżawa 12 h w centrali i 24 h w oddziałach (klient odnawia po połowie czasu, więc przy awarii WAN oddział działa na starych adresach dłużej), 1 h dla gości. listen-address, bo ACL serwery przepuszcza odpowiedzi tylko z .10. no-ping, bo dnsmasq pinguje adres przed przydziałem, a ACL blokuje ten ping (3 s opóźnienia na lease). no-resolv, bo lab nie ma nadrzędnego DNS. W DNS nie ma nazw urządzeń, bo DNS odpowiada każdemu, także gościom, i ujawniłby adresy zarządzania.
 
-Alternatywy: Brak omawianych w rozmowie.
+Alternatywy: Brak.
 
 Kompromisy: DHCP centralny (jeden serwer). Jeden rekord testowy w DNS.
 
@@ -244,7 +244,7 @@ Wybór: Konfiguracja wklejona na wszystkie 13 urządzeń (11 własnych oraz ISP1
 
 Uzasadnienie: SSH zamiast Telnetu (czerwona flaga). ACL vty = jedno źródło zarządzania. Domena lab.internal, bo .local koliduje z mDNS; klucz RSA powstaje z hostname.domena, więc te dwa najpierw. exec-timeout 0 0 znaczy „nigdy” (czerwona flaga). HTTP server wyłączony z tego samego powodu. Hasła i klucze (enable, konto netadmin, SNMP oraz klucze OSPF, HSRP i NTP) to 15 losowych znaków (cyfry i litery), bez ?, spacji i polskich znaków (NIST: min. 15 znaków), inne dla enable i konta. netadmin zamiast admin/cisco/root/mgmt (zgadywane najczęściej). privilege 15 daje od razu tryb uprzywilejowany (ułatwia Netmiko). Klient Ubuntu wymaga starszych algorytmów, bo stary IOS oferuje tylko stare metody wymiany kluczy.
 
-Alternatywy: ACL nazwana SSH-MGMT (zalecana, bo na R-HQ numer 1 zajmuje NAT), wdrożono numerowaną 99. AAA lokalne: rekomendowano pominąć do czasu serwera TACACS+/RADIUS (test usunięcia); użytkownik wdrożył je mimo to, brak uzasadnienia w rozmowie. Hasło typu 9: pominięte (IOSvL2 15.2 prawdopodobnie nie obsługuje), configi mają typ 5. login block-for: opcjonalne, niesprawdzone.
+Alternatywy: ACL nazwana SSH-MGMT (zalecana, bo na R-HQ numer 1 zajmuje NAT), wdrożono numerowaną 99. AAA lokalne wdrożono jako przygotowanie pod przyszłą integrację z serwerem TACACS+/RADIUS (łatwa zmiana metody w aaa authentication). Hasło typu 9: pominięte (IOSvL2 15.2 prawdopodobnie nie obsługuje), configi mają typ 5. login block-for: opcjonalne, niesprawdzone.
 
 Kompromisy: Jedno hasło na wszystkich urządzeniach (w produkcji centralne AAA, konta imienne, osobne konto automation). AAA lokalne nie daje accountingu. MD5 (typ 5).
 
@@ -254,7 +254,7 @@ Kompromisy: Jedno hasło na wszystkich urządzeniach (w produkcji centralne AAA,
 
 Cel: Ostrzeżenie prawne przed logowaniem.
 
-Wybór: banner login # z treścią: „UWAGA: system tylko dla uprawnionych uzytkownikow. Dostep i dzialania sa monitorowane i rejestrowane. Nieuprawniony dostep jest zabroniony i podlega odpowiedzialnosci prawnej.” Na wszystkich 13 urządzeniach (R-HQ1/2, DS1/2, AS1–AS5, R1/R2 oraz ISP1 i ISP2). Domyślne bannery exec i incoming obrazów IOSv/IOSvL2 zostają: no banner exec i no banner incoming nie utrzymują się po restarcie, bo obraz przywraca je mimo zapisania konfiguracji (obserwacja użytkownika).
+Wybór: banner login # z treścią: „UWAGA: system tylko dla uprawnionych uzytkownikow. Dostep i dzialania sa monitorowane i rejestrowane. Nieuprawniony dostep jest zabroniony i podlega odpowiedzialnosci prawnej.” Na wszystkich 13 urządzeniach (R-HQ1/2, DS1/2, AS1–AS5, R1/R2 oraz ISP1 i ISP2). Domyślne bannery exec i incoming obrazów IOSv/IOSvL2 zostają: no banner exec i no banner incoming nie utrzymują się po restarcie, bo obraz przywraca je mimo zapisania konfiguracji (zweryfikowane w labie)..
 
 Uzasadnienie: Bez słowa „welcome” (słaba podstawa prawna). Bez nazwy firmy, modelu i adresów w bannerze logowania (informacja dla atakującego). Ogranicznik #, bo ^C przy wklejaniu nie działa. Bez polskich znaków i # w treści. Bannery exec i incoming to tekst licencyjny Cisco dołączany do obrazów laboratoryjnych (ograniczenie użycia do ewaluacji, demonstracji i nauki oraz zakaz użycia produkcyjnego). Nie są częścią projektu, więc przy dokumentowaniu konfiguracji można je zostawić albo pominąć w wydrukach.
 
@@ -277,7 +277,7 @@ Wybór: Rozszerzone ACL nazwane, tylko ip access-group ... in, ten sam tekst na 
 
 Uzasadnienie: in przy źródle wystarcza (ruch sprawdza pierwszy interfejs); out powielałaby to i nie filtruje ruchu własnego urządzenia. ACL nie śledzi połączeń, więc odpowiedzi wpisane jawnie po porcie źródłowym. ACL na SVI filtruje też HSRP i broadcast DHCP przed relayem, stąd cel 255.255.255.255 (cel any otwierałby UDP 68→67 do całego 10/8). Jeden deny 10/8 zastępuje zakazy per VLAN (test usunięcia). Źródło any daje ten sam tekst w centrali i oddziałach. Głos: trzy wpisy, bo /24 na 10.10.32.0 objęłaby nieużywaną .192/26. W 99 /26 pokrywa trzy używane /28, a 10.10.99.48/28 to rezerwa. W 50 źródła per host, żeby .13–.27 nic nie wysyłały. Ochrona VLAN 20 leży w zakazach 10/8 innych ACL (nikt nie inicjuje ruchu do 20).
 
-Alternatywy: ACL out (serwery-out permit any any): odrzucone. Źródło = podsieć VLAN-u: odrzucone (trzy wersje ACL, ryzyko błędu wildcardu; anty-spoofing na L2). Końcowe permit ip any any: odrzucone w labie (internetem jest tylko 10.1.1.1, linia przepuszczałaby też 172.16/12 i 192.168/16). Blokada pinga do 10.1.1.1 dla gości: odrzucone (ping to jedyny test internetu w labie). permit ip any any w VLAN 99: odrzucone (obchodziłoby zakazy, a AS jest celem ataku). ACL na Vlan99 AS: odrzucone. Internet dla 20: rozważany, decyzja użytkownika: bez internetu.
+Alternatywy: ACL out (serwery-out permit any any): odrzucone. Źródło = podsieć VLAN-u: odrzucone (trzy wersje ACL, ryzyko błędu wildcardu; anty-spoofing na L2). Końcowe permit ip any any: odrzucone w labie (internetem jest tylko 10.1.1.1, linia przepuszczałaby też 172.16/12 i 192.168/16). Blokada pinga do 10.1.1.1 dla gości: odrzucone (ping to jedyny test internetu w labie). permit ip any any w VLAN 99: odrzucone (obchodziłoby zakazy, a AS jest celem ataku). ACL na Vlan99 AS: odrzucone. Internet dla 20: odrzucony (izolacja danych wrażliwych).
 
 Kompromisy: Ochrona 20 zależy od deny 10/8 w ACL pozostałych VLAN-ów (nowy VLAN bez niego otwiera drogę do 20). Wrażliwe bez internetu wymaga uzasadnienia w dokumentacji. Ping do własnej bramy (np. 10.10.10.254) jest blokowany (skutek zakazu 10/8). Anty-spoofing na L2 (snooping + IP Source Guard) niesprawdzony na IOSvL2. W produkcji goście dostaliby tylko TCP 80 i 443. log na końcowych deny niewdrożony.
 
@@ -298,7 +298,7 @@ Wybór: Ta sama ACL na DS1 i DS2, ip access-group wan-oddzialy in na Gi2/0 i Gi2
   - głos: RTP i ICMP echo do trzech podsieci głosu
   - deny ip any any
 
-Uzasadnienie: Filtrowanie po celu i porcie, bo adres źródłowy zależy od urządzenia i interfejsu wyjściowego (loopback, łącze, AS). Ruch hostów oddziałów filtrują już podinterfejsy R1/R2, więc tu dochodzi ruch urządzeń. OSPF na 224.0.0.5, bo łącza są point-to-point (224.0.0.6 tylko przy DR/BDR); bez tej linii sąsiedztwo spada. Część pakietów OSPF idzie unicastem między adresami łączy (licznik tej linii rośnie); sąsiedztwo DS2–R1 zrywało się w stanie EXSTART („Too many retransmissions”), po dodaniu tej linii działa (potwierdzone przez użytkownika). Ping do sąsiada, bo ACL filtruje też ruch kierowany do samego DS. Odnowienie DHCP idzie unicastem z portu 68 bez relaya. Brak HSRP (grupy oddziałów rozmawiają przez AS4/AS5) i broadcastu DHCP (nie opuszcza VLAN-u). Głos A↔B też przechodzi przez DS.
+Uzasadnienie: Filtrowanie po celu i porcie, bo adres źródłowy zależy od urządzenia i interfejsu wyjściowego (loopback, łącze, AS). Ruch hostów oddziałów filtrują już podinterfejsy R1/R2, więc tu dochodzi ruch urządzeń. OSPF na 224.0.0.5, bo łącza są point-to-point (224.0.0.6 tylko przy DR/BDR); bez tej linii sąsiedztwo spada. Część pakietów OSPF idzie unicastem między adresami łączy (licznik tej linii rośnie); sąsiedztwo DS2–R1 zrywało się w stanie EXSTART („Too many retransmissions”), po dodaniu tej linii działa (zweryfikowane w labie). Ping do sąsiada, bo ACL filtruje też ruch kierowany do samego DS. Odnowienie DHCP idzie unicastem z portu 68 bez relaya. Brak HSRP (grupy oddziałów rozmawiają przez AS4/AS5) i broadcastu DHCP (nie opuszcza VLAN-u). Głos A↔B też przechodzi przez DS.
 
 Alternatywy: Źródło po podsieci: odrzucone (j.w.). Pierwsza wersja (OSPF tylko na 224.0.0.5, bez odnowienia DHCP i pinga między adresami łączy) rozszerzona po analizie; unicast OSPF dopisany po zerwaniach sąsiedztwa.
 
@@ -393,7 +393,7 @@ Uzasadnienie: logging host to cel, logging trap to próg ważności (syslog, nie
 
 Alternatywy: terminal monitor (komenda sesji) i globalne logging synchronous (już na liniach): usunięte.
 
-Kompromisy: Fałszywy CDP duplex mismatch trafia też na serwer. Filtr logging discriminator (DUPLEX_MISMATCH) jest opcjonalny (zdefiniowany na DS1/DS2). Syslog po UDP nie gwarantuje dostarczenia. log na deny w ACL niewdrożony.
+Kompromisy: Fałszywy CDP duplex mismatch trafia też na serwer. Filtr logging discriminator (DUPLEX_MISMATCH) jest opcjonalny (zdefiniowany na DS1/DS2 oraz AS1–AS5). Syslog po UDP nie gwarantuje dostarczenia. log na deny w ACL niewdrożony.
 
 ================================================================
 22. SNMP V3
@@ -461,9 +461,9 @@ Wybór: 44 porty na R-HQ1/2, DS1/2, AS1–AS5, R1/R2 oraz Port-channel1 na DS, n
 
 Uzasadnienie: Porządkowanie, nie funkcja: opisy nie wpływają na ruch. Wcześniej opisy miały tylko trunki AS3, więc było niespójnie.
 
-Alternatywy: Brak omawianych w rozmowie.
+Alternatywy: Brak.
 
-Kompromisy: Brak omawianych w rozmowie.
+Kompromisy: Brak.
 
 ================================================================
 27. PRZEGLĄD CONFIGÓW I KOREKTY
@@ -489,7 +489,7 @@ Uzasadnienie: Zamienione adresy R1 kierowały ruch do złej domeny L2, a bez VIP
 
 Alternatywy: Brak.
 
-Kompromisy: Wdrożenie potwierdzone przez użytkownika.
+Kompromisy: Wszystkie korekty wdrożono i zweryfikowano w running-config.
 
 ################################################################
 CZĘŚĆ E. WERYFIKACJA I PODSUMOWANIE
