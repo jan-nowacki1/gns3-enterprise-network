@@ -17,7 +17,6 @@ logging buffered discriminator noduplex 16384 informational
 logging console errors
 logging monitor warnings
 enable secret 5 <hasło>
- --More-                                                                                                  !
 username netadmin privilege 15 secret 5 <hasło>
 aaa new-model
 aaa authentication login default local
