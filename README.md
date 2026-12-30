@@ -3,7 +3,7 @@
 Projekt sieci dla firmy (ok. 300 osób, 660 hostów: centrala i dwa oddziały) zbudowany w programie GNS3
 na urządzeniach Cisco IOSv i IOSvL2. W repozytorium są: schemat, uzasadnione decyzje projektowe (cel, wybór,
 alternatywy, kompromisy), konfiguracje 13 urządzeń oraz zrzuty z 13 testów i 5 celowych awarii. Czas realizacji:
-ok. 6 tygodni (październik–listopad 2026).
+ok. 6 tygodni (październik–grudzień 2026).
 
 <p align="center"><img src="docs/schemat_topologii.png" alt="Schemat topologii" width="620"></p>
 
@@ -50,7 +50,7 @@ celowych awarii z diagnozą z poleceń `show`:
 
 | Folder | Zawartość |
 |---|---|
-| `docs/` | `dokumentacja.pdf` (decyzje projektowe, testy, awarie; 28 stron A5) i ta sama treść jako `.txt`; `schemat_topologii.png` i `topologia_gns3.png` |
+| `docs/` | `dokumentacja.pdf` (decyzje projektowe, testy, awarie; 32 strony A5 ze spisem treści i zakładkami) i ta sama treść jako `.txt`; `schemat_topologii.png` i `topologia_gns3.png` |
 | `configs/` | Wydruk `show running-config` 13 urządzeń (hasła i klucze zamaskowane) |
 | `screenshots/` | zrzuty z konsoli: `testy/` i `awarie/B1` … `B5` |
 | `servers/` | skrypty serwerów Linux (DHCP, DNS, TFTP, NTP, syslog, klient SSH i SNMP) |
@@ -65,8 +65,9 @@ Każda decyzja ma ten sam układ: **Cel, Wybór, Uzasadnienie, Alternatywy, Komp
 - Przełączniki IOSvL2 w GNS3 nie synchronizują czasu z serwerem NTP (routery IOSv tak). Prawdopodobnie to
   ograniczenie obrazu, nie konfiguracji.
 - DHCP w oddziałach: relay jest skonfigurowany na R1 i R2, ale nie ma zrzutu potwierdzającego test z hosta w oddziale.
-- QoS: shaping, kolejka priorytetowa i znakowanie są skonfigurowane i widoczne w licznikach, ale efektu kolejkowania
-  nie zmierzono pod obciążeniem.
+- QoS: shaping (2 Mb/s), kolejka priorytetowa EF i znakowanie DSCP są skonfigurowane; na zrzutach T13 niezerowe
+  liczniki widać dla `class-default` na łączach WAN (klasy `VOICE-WAN` i `MARK-IN` wymagają generatora ruchu
+  głosowego, a efektu kolejkowania nie zmierzono pod obciążeniem).
 - Adresy łączy do ISP pochodzą z bloku 10/8 (w realnej sieci byłyby publiczne), a IOSv ma 4 porty, więc nie ma łączy
   R-HQ1–R-HQ2 i R1–R2.
 - Serwery Linux są elementem pomocniczym.
